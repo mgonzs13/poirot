@@ -48,7 +48,7 @@ PoirotRecorderNode::PoirotRecorderNode()
   // Create subscription to /poirot/data topic
   this->subscription_ =
       this->create_subscription<poirot_msgs::msg::ProfilingData>(
-          "/poirot/data", 10,
+          "/poirot/data", rclcpp::QoS(10).best_effort(),
           std::bind(&PoirotRecorderNode::data_callback, this,
                     std::placeholders::_1));
 

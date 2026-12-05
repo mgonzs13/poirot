@@ -128,6 +128,11 @@ class GpuMonitor:
         Returns:
             True if GPU was detected and initialized.
         """
+        # GPU sampling is the most expensive metric source. Allow users
+        # running high-rate callbacks to trade it for a lower per-call cost.
+        if os.environ.get("POIROT_DISABLE_GPU", "0") not in ("0", ""):
+            return False
+
         # Try NVML first (no subprocess, per-process utilization available)
         if self._detect_nvidia_gpu_nvml():
             return True

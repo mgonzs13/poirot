@@ -12,9 +12,15 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include <fcntl.h>
+#include <sys/resource.h>
 #include <time.h>
+#include <unistd.h>
 
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <sstream>
 
@@ -23,6 +29,31 @@
 
 namespace poirot {
 namespace utils {
+
+namespace {
+
+struct ThreadIoFd {
+  int fd = -1;
+  ~ThreadIoFd() {
+    if (fd >= 0) {
+      close(fd);
+    }
+  }
+};
+
+thread_local ThreadIoFd g_thread_io_fd;
+
+} // namespace
+
+ThreadMetrics::ThreadMetrics() {
+  this->statm_fd_ = open("/proc/self/statm", O_RDONLY);
+}
+
+ThreadMetrics::~ThreadMetrics() {
+  if (this->statm_fd_ >= 0) {
+    close(this->statm_fd_);
+  }
+}
 
 int64_t ThreadMetrics::read_cpu_time_us() const {
   struct timespec ts;
@@ -44,86 +75,123 @@ int64_t ThreadMetrics::read_process_cpu_time_us() const {
   return 0;
 }
 
+ThreadStatus ThreadMetrics::read_thread_status() const {
+  ThreadStatus status;
+  status.mem_kb = this->read_memory_kb();
+
+  struct rusage usage {};
+  if (getrusage(RUSAGE_THREAD, &usage) == 0) {
+    status.ctx_switches = static_cast<int64_t>(usage.ru_nvcsw) +
+                          static_cast<int64_t>(usage.ru_nivcsw);
+  }
+  // Keep the nanosecond-resolution thread clock for CPU time; getrusage is
+  // only used for the context-switch counters.
+  status.cpu_time_us = this->read_cpu_time_us();
+  return status;
+}
+
 int64_t ThreadMetrics::read_memory_kb() const {
-  std::string status_path = SysfsReader::get_thread_status_path("status");
-  std::ifstream file(status_path);
-  if (!file.is_open()) {
+  // /proc/self/statm is a single line of page counts. Keep the descriptor
+  // open and pread it; the second field is the resident set size in pages.
+  if (this->statm_fd_ < 0) {
     return 0;
   }
 
-  std::string line;
-  while (std::getline(file, line)) {
-    if (line.compare(0, 6, "VmRSS:") == 0) {
-      std::istringstream iss(line.substr(6));
-      int64_t value = 0;
-      iss >> value;
-      return value;
-    }
+  char buffer[128] = {0};
+  const ssize_t bytes = pread(this->statm_fd_, buffer, sizeof(buffer) - 1, 0);
+  if (bytes <= 0) {
+    return 0;
   }
 
-  return 0;
+  int64_t total_pages = 0;
+  int64_t resident_pages = 0;
+  if (std::sscanf(buffer, "%ld %ld", &total_pages, &resident_pages) != 2) {
+    return 0;
+  }
+
+  const int64_t page_kb = static_cast<int64_t>(sysconf(_SC_PAGESIZE)) / 1024;
+  return resident_pages * page_kb;
 }
 
 ThreadIoBytes ThreadMetrics::read_io_bytes() const {
   ThreadIoBytes io_bytes;
 
-  std::string io_path = SysfsReader::get_thread_status_path("io");
-  std::ifstream file(io_path);
-  if (!file.is_open()) {
+  if (g_thread_io_fd.fd < 0) {
+    const std::string io_path = SysfsReader::get_thread_status_path("io");
+    g_thread_io_fd.fd = open(io_path.c_str(), O_RDONLY);
+  }
+  if (g_thread_io_fd.fd < 0) {
     return io_bytes;
   }
 
-  std::string line;
-  while (std::getline(file, line)) {
-    if (line.compare(0, 11, "read_bytes:") == 0) {
-      io_bytes.read_bytes = std::stoll(line.substr(11));
-    } else if (line.compare(0, 12, "write_bytes:") == 0) {
-      io_bytes.write_bytes = std::stoll(line.substr(12));
-    }
+  char buffer[512] = {0};
+  const ssize_t bytes = pread(g_thread_io_fd.fd, buffer, sizeof(buffer) - 1, 0);
+  if (bytes <= 0) {
+    return io_bytes;
+  }
+
+  const char *read_ptr = std::strstr(buffer, "read_bytes:");
+  const char *write_ptr = std::strstr(buffer, "write_bytes:");
+  if (read_ptr != nullptr) {
+    io_bytes.read_bytes = std::strtoll(read_ptr + 11, nullptr, 10);
+  }
+  if (write_ptr != nullptr) {
+    io_bytes.write_bytes = std::strtoll(write_ptr + 12, nullptr, 10);
   }
 
   return io_bytes;
 }
 
 int64_t ThreadMetrics::read_context_switches() const {
-  std::string status_path = SysfsReader::get_thread_status_path("status");
-  std::ifstream file(status_path);
-  if (!file.is_open()) {
+  // getrusage(RUSAGE_THREAD) exposes the calling thread's voluntary and
+  // non-voluntary switches without parsing /proc.
+  struct rusage usage {};
+  if (getrusage(RUSAGE_THREAD, &usage) != 0) {
     return 0;
   }
-
-  std::string line;
-  int64_t voluntary = 0;
-  int64_t nonvoluntary = 0;
-
-  while (std::getline(file, line)) {
-    if (line.compare(0, 24, "voluntary_ctxt_switches:") == 0) {
-      std::istringstream iss(line.substr(24));
-      iss >> voluntary;
-    } else if (line.compare(0, 27, "nonvoluntary_ctxt_switches:") == 0) {
-      std::istringstream iss(line.substr(27));
-      iss >> nonvoluntary;
-    }
-  }
-
-  return voluntary + nonvoluntary;
+  return static_cast<int64_t>(usage.ru_nvcsw) +
+         static_cast<int64_t>(usage.ru_nivcsw);
 }
 
 int ThreadMetrics::get_pid() const { return static_cast<int>(getpid()); }
 
 int ThreadMetrics::read_num_threads() const {
-  std::ifstream status("/proc/self/status");
-  if (!status.is_open()) {
-    return 1;
+  // Field 20 of /proc/self/stat is num_threads. After the parenthesized
+  // comm field, state is field 3 (index 0), so num_threads is index 17.
+  std::ifstream stat("/proc/self/stat");
+  if (stat.is_open()) {
+    std::string line;
+    if (std::getline(stat, line)) {
+      const size_t close_paren = line.rfind(')');
+      if (close_paren != std::string::npos && close_paren + 2 < line.size()) {
+        std::istringstream iss(line.substr(close_paren + 2));
+        std::string token;
+        int field = 3;
+        while (iss >> token) {
+          if (field == 20) {
+            try {
+              return std::stoi(token);
+            } catch (const std::exception &) {
+              break;
+            }
+          }
+          ++field;
+        }
+      }
+    }
   }
 
-  std::string line;
-  while (std::getline(status, line)) {
-    if (line.compare(0, 8, "Threads:") == 0) {
-      std::istringstream iss(line.substr(8));
-      int threads = 1;
-      iss >> threads;
-      return threads;
+  // Fallback to /proc/self/status.
+  std::ifstream status("/proc/self/status");
+  if (status.is_open()) {
+    std::string line;
+    while (std::getline(status, line)) {
+      if (line.compare(0, 8, "Threads:") == 0) {
+        std::istringstream iss(line.substr(8));
+        int threads = 1;
+        iss >> threads;
+        return threads;
+      }
     }
   }
 

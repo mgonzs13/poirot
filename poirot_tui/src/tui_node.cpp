@@ -34,7 +34,7 @@ TuiNode::TuiNode(const rclcpp::NodeOptions &options)
   // Create subscription
   this->subscription_ =
       this->create_subscription<poirot_msgs::msg::ProfilingData>(
-          this->topic_name_, rclcpp::QoS(100).reliable(),
+          this->topic_name_, rclcpp::QoS(100).best_effort(),
           std::bind(&TuiNode::profiling_callback, this, std::placeholders::_1));
 
   RCLCPP_INFO(this->get_logger(), "Poirot TUI initialized, subscribing to: %s",

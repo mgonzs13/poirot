@@ -12,11 +12,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include <fcntl.h>
 #include <unistd.h>
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -32,6 +34,26 @@ namespace fs = std::filesystem;
 RaplMonitor::RaplMonitor() {
   this->load_rapl_package_path();
   this->initialize_rapl_max_energy();
+  this->open_rapl_files();
+}
+
+RaplMonitor::~RaplMonitor() {
+  if (this->energy_fd_ >= 0) {
+    close(this->energy_fd_);
+  }
+  if (this->stat_fd_ >= 0) {
+    close(this->stat_fd_);
+  }
+}
+
+void RaplMonitor::open_rapl_files() {
+  if (this->energy_fd_ < 0 && !this->rapl_package_path_.empty()) {
+    const std::string path = this->rapl_package_path_ + "/energy_uj";
+    this->energy_fd_ = open(path.c_str(), O_RDONLY);
+  }
+  if (this->stat_fd_ < 0) {
+    this->stat_fd_ = open("/proc/stat", O_RDONLY);
+  }
 }
 
 void RaplMonitor::load_rapl_package_path() {
@@ -81,14 +103,22 @@ double RaplMonitor::read_energy_uj() {
 }
 
 double RaplMonitor::read_energy_uj_locked() {
-  const std::string path = this->rapl_package_path_ + "/energy_uj";
-
-  if (!fs::exists(path)) {
+  if (this->energy_fd_ < 0) {
+    this->open_rapl_files();
+  }
+  if (this->energy_fd_ < 0) {
     return -1.0;
   }
 
-  double current_energy = SysfsReader::read_double(path);
-  if (current_energy <= 0) {
+  char buffer[64] = {0};
+  const ssize_t bytes = pread(this->energy_fd_, buffer, sizeof(buffer) - 1, 0);
+  if (bytes <= 0) {
+    return -1.0;
+  }
+
+  char *end = nullptr;
+  const double current_energy = std::strtod(buffer, &end);
+  if (end == buffer || current_energy <= 0) {
     return -1.0;
   }
 
@@ -113,14 +143,23 @@ double RaplMonitor::read_energy_uj_locked() {
 }
 
 double RaplMonitor::read_system_busy_us_locked() const {
-  std::ifstream file("/proc/stat");
-  if (!file.is_open()) {
+  if (this->stat_fd_ < 0) {
+    const_cast<RaplMonitor *>(this)->open_rapl_files();
+  }
+  if (this->stat_fd_ < 0) {
     return 0.0;
   }
 
-  std::string line;
-  if (!std::getline(file, line)) {
+  char buffer[4096] = {0};
+  const ssize_t bytes = pread(this->stat_fd_, buffer, sizeof(buffer) - 1, 0);
+  if (bytes <= 0) {
     return 0.0;
+  }
+
+  std::string line(buffer);
+  const size_t newline = line.find('\n');
+  if (newline != std::string::npos) {
+    line.resize(newline);
   }
 
   long clk_tck = sysconf(_SC_CLK_TCK);

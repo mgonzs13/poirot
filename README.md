@@ -80,7 +80,7 @@ POIROT uses the Ember Climate API to fetch real CO2 emission factors for energy 
 export EMBER_KEY="your_api_key_here"
 ```
 
-Without this key, POIROT will use a global average CO2 factor as fallback.
+Without this key, the CO2 factor is not loaded, CO2 is reported as zero, and the profiling message sets `co2_factor_loaded` to false. The energy fields remain valid.
 
 ### RAPL Permissions Setup
 
@@ -118,6 +118,46 @@ After following these steps, POIROT should be able to read energy consumption da
 ### GPU Setup
 
 POIROT's GPU monitor uses `nvidia-smi` for NVIDIA GPUs and `rocm-smi` for AMD GPUs to collect GPU metrics such as power consumption and utilization. Ensure these tools are installed on your system. Without these tools, GPU monitoring will not be available.
+
+GPU sampling is the most expensive metric source. To disable it and reduce the per-call profiling cost, set `POIROT_DISABLE_GPU=1`. GPU utilization, GPU memory, and GPU energy are then reported as zero, while the CPU, memory, I/O, and CO2 metrics remain active.
+
+### Overhead and Optimized Reads
+
+The default configuration keeps full per-call resolution and uses the optimized read paths:
+
+- RAPL `energy_uj` and `/proc/stat` descriptors are opened once and read with `pread`.
+- `/proc/self/statm` is opened once and read with `pread` for resident memory.
+- Each thread caches its `/proc/self/task/<tid>/io` descriptor and reads it with `pread`.
+- Thread CPU time uses `clock_gettime(CLOCK_THREAD_CPUTIME_ID)`; context switches use `getrusage(RUSAGE_THREAD)`.
+- The process thread count is read from field 20 of `/proc/self/stat` and refreshed every 100 calls, not on every call.
+- The profiler no longer copies a full `FunctionStats` record through a map before publishing.
+
+The Python implementation mirrors these optimizations: cached `/proc/self/statm` and per-thread `/proc/.../io` descriptors, `getrusage(RUSAGE_THREAD)` for context switches, `/proc/self/stat` for the thread count, and process metadata refreshed every 100 calls. A short local benchmark measures about **100 µs per empty Python call** with GPU monitoring disabled; the C++ path is faster because it avoids the Python interpreter and Python ROS message overhead.
+
+On the validation host, an empty profiled call in the C++ CPU-only configuration costs about **41 µs**. At 100 Hz the full CPU-only configuration adds about **1.3 percentage points** of CPU load; at 1 kHz it adds about **9 percentage points**. Absolute values depend on the CPU governor, frequency, and background load.
+
+Optional reduced-cost modes in the C++ implementation:
+
+- `POIROT_DISABLE_GPU=1` disables GPU monitoring. This is also honored by the Python implementation.
+- `POIROT_DISABLE_ENERGY=1` disables RAPL and reports energy and CO2 as zero.
+- `POIROT_TIMING_ONLY=1` reports only wall time and CPU time; memory, I/O, context switches, energy, CO2, and GPU are zero.
+
+Background RAPL sampling and slow-metric stride are not part of the current implementation. They were evaluated and removed because they reduce per-call energy or resource resolution.
+
+The static system, process, and function metadata is still included in every `ProfilingData` message for compatibility. Sending it once and using IDs would require a message-schema and consumer change; it has not been done.
+
+### Threading and Multi-Process Behavior
+
+Each thread has its own profiling context stack, wall/CPU timers, context-switch counter, and I/O byte counters. Thread CPU time and context switches are thread-local. Memory is the **process** resident-set change, not a per-thread allocation counter; concurrent allocations are attributed to the call that observes the RSS change.
+
+RAPL and GPU energy are shared resources:
+
+- RAPL exposes package-level energy. POIROT splits the package delta among profiled calls in proportion to CPU time. Concurrent calls on different threads share the same package energy, so overlapping per-call energy values are approximate and can overlap. The raw package delta is also reported.
+- NVML reports per-process GPU utilization and energy. When several processes share the GPU, the per-process share is approximate.
+
+Multiple processes each create their own POIROT instance and publisher. Timing, CPU time, memory, and I/O are measured per process, and the TUI/recorder distinguish processes by PID. Energy and CO2 are **not** isolated per process: every POIROT process reads the same system-wide RAPL package counter, so concurrent POIROT processes can double-count package energy. For multi-process energy accounting, use one aggregator, cgroup-level energy measurement, or avoid concurrent per-process RAPL attribution.
+
+ROS 2 publication is thread-safe, but messages from multiple threads are serialized by the middleware. At high callback rates, publication and DDS delivery become part of the per-call cost.
 
 ## Usage
 

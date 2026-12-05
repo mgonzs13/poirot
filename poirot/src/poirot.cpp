@@ -69,6 +69,85 @@ Poirot::Poirot()
       this->poirot_node_->create_publisher<poirot_msgs::msg::ProfilingData>(
           "poirot/data", rclcpp::QoS(100));
   this->auto_configure();
+  this->read_process_data();
+
+  // Optional background GPU sampler. The synchronous NVML path costs
+  // milliseconds per call; sampling in the background moves that cost off the
+  // call boundary. It is opt-in so that per-call GPU energy keeps its full
+  // resolution by default.
+  const char *gpu_sampler_hz = std::getenv("POIROT_GPU_SAMPLER_HZ");
+  if (this->gpu_monitor_.is_available() && gpu_sampler_hz != nullptr) {
+    const int hz = std::atoi(gpu_sampler_hz);
+    if (hz > 0) {
+      this->gpu_sampler_period_ms_ = std::max(10, 1000 / hz);
+      this->gpu_sampler_running_.store(true);
+      this->gpu_sampler_thread_ = std::thread(&Poirot::gpu_sampler_loop, this);
+    }
+  }
+
+  // Timing-only mode keeps wall and CPU time but skips the resource and
+  // energy reads. It is opt-in; the default keeps full per-call resolution.
+  const char *timing_only = std::getenv("POIROT_TIMING_ONLY");
+  if (timing_only != nullptr && std::atoi(timing_only) != 0) {
+    this->timing_only_ = true;
+    this->energy_disabled_ = true;
+  }
+
+  const char *disable_energy = std::getenv("POIROT_DISABLE_ENERGY");
+  if (disable_energy != nullptr && std::atoi(disable_energy) != 0) {
+    this->energy_disabled_ = true;
+  }
+}
+
+Poirot::~Poirot() {
+  this->gpu_sampler_running_.store(false);
+  if (this->gpu_sampler_thread_.joinable()) {
+    this->gpu_sampler_thread_.join();
+  }
+}
+
+Poirot::GpuSample Poirot::get_gpu_sample() {
+  // The cache is only used when the background sampler is active. Without
+  // the sampler, each boundary must take a fresh synchronous snapshot.
+  if (this->gpu_sampler_period_ms_ > 0) {
+    std::lock_guard<std::mutex> lock(this->gpu_sample_mutex_);
+    if (this->gpu_sample_valid_) {
+      return this->gpu_sample_;
+    }
+  }
+
+  GpuSample sample;
+  {
+    std::lock_guard<std::mutex> read_lock(this->gpu_read_mutex_);
+    sample.metrics = this->gpu_monitor_.read_process_metrics();
+    sample.energy_uj = this->gpu_monitor_.read_process_energy_uj();
+    sample.utilization_us = this->gpu_monitor_.read_process_utilization_us();
+  }
+  {
+    std::lock_guard<std::mutex> lock(this->gpu_sample_mutex_);
+    this->gpu_sample_ = sample;
+    this->gpu_sample_valid_ = true;
+  }
+  return sample;
+}
+
+void Poirot::gpu_sampler_loop() {
+  while (this->gpu_sampler_running_.load()) {
+    GpuSample sample;
+    {
+      std::lock_guard<std::mutex> read_lock(this->gpu_read_mutex_);
+      sample.metrics = this->gpu_monitor_.read_process_metrics();
+      sample.energy_uj = this->gpu_monitor_.read_process_energy_uj();
+      sample.utilization_us = this->gpu_monitor_.read_process_utilization_us();
+    }
+    {
+      std::lock_guard<std::mutex> lock(this->gpu_sample_mutex_);
+      this->gpu_sample_ = sample;
+      this->gpu_sample_valid_ = true;
+    }
+    std::this_thread::sleep_for(
+        std::chrono::milliseconds(this->gpu_sampler_period_ms_));
+  }
 }
 
 void Poirot::auto_configure() {
@@ -132,32 +211,32 @@ void Poirot::detect_system_info() {
 }
 
 void Poirot::read_process_data() {
-  this->process_info_.pid = this->thread_metrics_.get_pid();
-  this->process_info_.threads = this->thread_metrics_.read_num_threads();
+  const int pid = this->thread_metrics_.get_pid();
+  const int threads = this->thread_metrics_.read_num_threads();
+  std::lock_guard<std::mutex> lock(this->process_info_mutex_);
+  this->process_info_.pid = pid;
+  this->process_info_.threads = static_cast<uint16_t>(threads);
 }
 
 void Poirot::start_profiling(const std::string &function_name,
                              const std::string &file, int line,
                              bool include_children) {
-  this->read_process_data();
+  // The thread count changes rarely; refresh it every 100 calls instead of
+  // opening /proc/self/status twice per call.
+  if (this->process_data_counter_.fetch_add(1, std::memory_order_relaxed) %
+          100 ==
+      0) {
+    this->read_process_data();
+  }
 
-  // Build context and push onto this thread's stack
+  // Build context. The expensive start-side snapshots are taken before the
+  // measured window opens, so the profiler's own start-up cost is not charged
+  // to the profiled call. The window starts after all of them, immediately
+  // before the call body can run.
   ThreadProfilingContext ctx;
   ctx.function_name = function_name;
   ctx.file = file;
   ctx.line = line;
-  ctx.start_time = std::chrono::steady_clock::now();
-  ctx.start_cpu_time_us = this->thread_metrics_.read_cpu_time_us();
-  ctx.start_process_cpu_time_us =
-      this->thread_metrics_.read_process_cpu_time_us();
-  ctx.start_mem_kb = this->thread_metrics_.read_memory_kb();
-
-  auto io_bytes = this->thread_metrics_.read_io_bytes();
-  ctx.start_io_read_bytes = io_bytes.read_bytes;
-  ctx.start_io_write_bytes = io_bytes.write_bytes;
-
-  ctx.start_context_switches = this->thread_metrics_.read_context_switches();
-  ctx.start_cpu_snapshot = this->rapl_monitor_.read_snapshot();
   ctx.include_children = include_children;
   if (include_children &&
       getrusage(RUSAGE_CHILDREN, &ctx.start_children_usage) != 0) {
@@ -165,20 +244,45 @@ void Poirot::start_profiling(const std::string &function_name,
     ctx.include_children = false;
   }
 
-  // Capture GPU energy start if GPU is available
-  if (this->gpu_monitor_.is_available()) {
-    // Read per-process GPU metrics instead of system-wide
-    auto process_metrics = this->gpu_monitor_.read_process_metrics();
-    ctx.start_gpu_energy_uj = this->gpu_monitor_.read_process_energy_uj();
-    ctx.start_gpu_utilization_us =
-        this->gpu_monitor_.read_process_utilization_us();
-    ctx.start_gpu_mem_kb = process_metrics.mem_used_kb;
+  ctx.sample_slow_metrics = !this->timing_only_;
+
+  // Capture GPU energy start if GPU is available. This is the most expensive
+  // part of the start-side work and must stay outside the measured window.
+  if (!this->timing_only_ && this->gpu_monitor_.is_available()) {
+    auto gpu = this->get_gpu_sample();
+    ctx.start_gpu_energy_uj = gpu.energy_uj;
+    ctx.start_gpu_utilization_us = gpu.utilization_us;
+    ctx.start_gpu_mem_kb = gpu.metrics.mem_used_kb;
 
   } else {
     ctx.start_gpu_utilization_us = 0.0;
     ctx.start_gpu_mem_kb = 0;
     ctx.start_gpu_energy_uj = 0.0;
   }
+
+  if (ctx.sample_slow_metrics) {
+    auto status = this->thread_metrics_.read_thread_status();
+    ctx.start_mem_kb = status.mem_kb;
+    ctx.start_context_switches = status.ctx_switches;
+    ctx.start_cpu_time_us = status.cpu_time_us;
+
+    auto io_bytes = this->thread_metrics_.read_io_bytes();
+    ctx.start_io_read_bytes = io_bytes.read_bytes;
+    ctx.start_io_write_bytes = io_bytes.write_bytes;
+  } else {
+    ctx.start_mem_kb = 0;
+    ctx.start_context_switches = 0;
+    ctx.start_io_read_bytes = 0;
+    ctx.start_io_write_bytes = 0;
+    ctx.start_cpu_time_us = this->thread_metrics_.read_cpu_time_us();
+  }
+
+  ctx.start_cpu_snapshot = this->energy_disabled_
+                               ? utils::EnergySnapshot()
+                               : this->rapl_monitor_.read_snapshot();
+  ctx.start_process_cpu_time_us =
+      this->thread_metrics_.read_process_cpu_time_us();
+  ctx.start_time = std::chrono::steady_clock::now();
 
   {
     std::lock_guard<std::mutex> lock(this->contexts_mutex_);
@@ -191,28 +295,42 @@ void Poirot::start_profiling(const std::string &function_name,
 void Poirot::stop_profiling() {
   // Capture all end-of-function metrics first, before any admin overhead.
   auto end_time = std::chrono::steady_clock::now();
-  int64_t end_cpu_time_us = this->thread_metrics_.read_cpu_time_us();
   int64_t end_process_cpu_time_us =
       this->thread_metrics_.read_process_cpu_time_us();
-  int64_t end_mem_kb = this->thread_metrics_.read_memory_kb();
-
-  auto end_io_bytes = this->thread_metrics_.read_io_bytes();
-  int64_t end_io_read_bytes = end_io_bytes.read_bytes;
-  int64_t end_io_write_bytes = end_io_bytes.write_bytes;
-
-  int64_t end_context_switches = this->thread_metrics_.read_context_switches();
-  utils::EnergySnapshot end_cpu_snapshot = this->rapl_monitor_.read_snapshot();
-
-  // Child usage must be read at the call boundary, together with the other
-  // end metrics. Peek at the top context's flag without popping it.
+  // Child usage and slow-metric sampling are read from the top context.
   bool include_children = false;
+  bool sample_slow_metrics = true;
   {
     std::lock_guard<std::mutex> lock(this->contexts_mutex_);
     auto it = this->thread_contexts_.find(std::this_thread::get_id());
     if (it != this->thread_contexts_.end() && !it->second.empty()) {
       include_children = it->second.back().include_children;
+      sample_slow_metrics = it->second.back().sample_slow_metrics;
     }
   }
+
+  int64_t end_mem_kb = 0;
+  int64_t end_context_switches = 0;
+  int64_t end_io_read_bytes = 0;
+  int64_t end_io_write_bytes = 0;
+  int64_t end_cpu_time_us = 0;
+  if (sample_slow_metrics) {
+    auto end_status = this->thread_metrics_.read_thread_status();
+    end_mem_kb = end_status.mem_kb;
+    end_context_switches = end_status.ctx_switches;
+    end_cpu_time_us = end_status.cpu_time_us;
+
+    auto end_io_bytes = this->thread_metrics_.read_io_bytes();
+    end_io_read_bytes = end_io_bytes.read_bytes;
+    end_io_write_bytes = end_io_bytes.write_bytes;
+  } else {
+    // Timing-only calls still need the CPU clock, but not the resource reads.
+    end_cpu_time_us = this->thread_metrics_.read_cpu_time_us();
+  }
+
+  utils::EnergySnapshot end_cpu_snapshot =
+      this->energy_disabled_ ? utils::EnergySnapshot()
+                             : this->rapl_monitor_.read_snapshot();
 
   struct rusage end_children_usage {};
   if (include_children) {
@@ -223,17 +341,12 @@ void Poirot::stop_profiling() {
   double end_gpu_utilization_us = 0.0;
   int64_t end_gpu_mem_kb = 0;
   double end_gpu_energy_uj = 0.0;
-  if (this->gpu_monitor_.is_available()) {
-    // Read per-process GPU metrics instead of system-wide
-    auto process_metrics = this->gpu_monitor_.read_process_metrics();
-    end_gpu_energy_uj = this->gpu_monitor_.read_process_energy_uj();
-    end_gpu_utilization_us = this->gpu_monitor_.read_process_utilization_us();
-    end_gpu_mem_kb = process_metrics.mem_used_kb;
+  if (!this->timing_only_ && this->gpu_monitor_.is_available()) {
+    auto gpu = this->get_gpu_sample();
+    end_gpu_energy_uj = gpu.energy_uj;
+    end_gpu_utilization_us = gpu.utilization_us;
+    end_gpu_mem_kb = gpu.metrics.mem_used_kb;
   }
-
-  // Update process info (pid, thread count) after all timing metrics are
-  // captured.
-  this->read_process_data();
 
   // Pop context from this thread's stack and compute its attributed CPU
   // energy. Attribution happens outside the context lock:
@@ -299,15 +412,22 @@ void Poirot::stop_profiling() {
 
   // Prepare FunctionCall message
   poirot_msgs::msg::FunctionCall call;
-  call.timestamp = rclcpp::Clock().now();
+  call.timestamp = this->poirot_node_->now();
   call.data.wall_time_us = static_cast<int64_t>(wall_time_delta_us);
   call.data.cpu_time_us = static_cast<int64_t>(combined_cpu_delta_us);
   call.data.process_cpu_time_us = static_cast<int64_t>(process_cpu_delta_us);
   call.data.system_cpu_time_us = static_cast<int64_t>(system_cpu_delta_us);
-  call.data.mem_kb = end_mem_kb - ctx.start_mem_kb;
-  call.data.io_read_bytes = end_io_read_bytes - ctx.start_io_read_bytes;
-  call.data.io_write_bytes = end_io_write_bytes - ctx.start_io_write_bytes;
-  call.data.ctx_switches = end_context_switches - ctx.start_context_switches;
+  call.data.mem_kb =
+      ctx.sample_slow_metrics ? end_mem_kb - ctx.start_mem_kb : 0;
+  call.data.io_read_bytes =
+      ctx.sample_slow_metrics ? end_io_read_bytes - ctx.start_io_read_bytes : 0;
+  call.data.io_write_bytes = ctx.sample_slow_metrics
+                                 ? end_io_write_bytes - ctx.start_io_write_bytes
+                                 : 0;
+  call.data.ctx_switches =
+      ctx.sample_slow_metrics
+          ? end_context_switches - ctx.start_context_switches
+          : 0;
   call.data.cpu_energy_uj = thread_cpu_energy_uj;
   call.data.child_cpu_time_us = static_cast<int64_t>(child_cpu_delta_us);
   call.data.child_energy_uj = child_energy_uj;
@@ -333,16 +453,18 @@ void Poirot::stop_profiling() {
   call.data.co2_ug =
       energy_kwh * this->system_info_.co2_info.co2_factor_kg_per_kwh * KG_TO_UG;
 
+  int32_t call_count = 0;
   {
-    std::unique_lock<std::shared_mutex> lock(this->statistics_mutex_);
-
-    auto &stats = this->statistics_[ctx.function_name];
-    stats.name = ctx.function_name;
-    stats.file = ctx.file;
-    stats.line = ctx.line;
-    stats.call_count++;
-    stats.call = call;
+    std::lock_guard<std::mutex> lock(this->call_counts_mutex_);
+    call_count = ++this->call_counts_[ctx.function_name];
   }
+
+  poirot_msgs::msg::FunctionStats stats;
+  stats.name = ctx.function_name;
+  stats.file = ctx.file;
+  stats.line = ctx.line;
+  stats.call_count = call_count;
+  stats.call = std::move(call);
 
   if (this->verbose_.load()) {
     fprintf(
@@ -351,18 +473,20 @@ void Poirot::stop_profiling() {
         "Mem: %ldKB | IO R/W: %ld/%ldB | CtxSw: %ld | CPU Energy: %.4fuJ | "
         "Child Energy: %.4fuJ | GPU Energy: %.4fuJ | Total Energy: %.4fuJ | "
         "CO2: %.4fug\n",
-        ctx.function_name.c_str(), static_cast<long>(call.data.wall_time_us),
-        static_cast<long>(call.data.cpu_time_us),
-        static_cast<long>(call.data.child_cpu_time_us),
-        static_cast<long>(call.data.mem_kb),
-        static_cast<long>(call.data.io_read_bytes),
-        static_cast<long>(call.data.io_write_bytes),
-        static_cast<long>(call.data.ctx_switches), call.data.cpu_energy_uj,
-        call.data.child_energy_uj, call.data.gpu_energy_uj,
-        call.data.total_energy_uj, call.data.co2_ug);
+        ctx.function_name.c_str(),
+        static_cast<long>(stats.call.data.wall_time_us),
+        static_cast<long>(stats.call.data.cpu_time_us),
+        static_cast<long>(stats.call.data.child_cpu_time_us),
+        static_cast<long>(stats.call.data.mem_kb),
+        static_cast<long>(stats.call.data.io_read_bytes),
+        static_cast<long>(stats.call.data.io_write_bytes),
+        static_cast<long>(stats.call.data.ctx_switches),
+        stats.call.data.cpu_energy_uj, stats.call.data.child_energy_uj,
+        stats.call.data.gpu_energy_uj, stats.call.data.total_energy_uj,
+        stats.call.data.co2_ug);
   }
 
-  this->publish_stats(ctx.function_name);
+  this->publish_stats(std::move(stats));
 }
 
 double Poirot::rusage_cpu_delta_us(const struct rusage &before,
@@ -427,18 +551,14 @@ void Poirot::print_system_info() {
           "================================================================\n");
 }
 
-void Poirot::publish_stats(const std::string &function_name) {
-  std::shared_lock<std::shared_mutex> lock(this->statistics_mutex_);
-
-  auto it = this->statistics_.find(function_name);
-  if (it == this->statistics_.end()) {
-    return;
-  }
-
-  auto msg = poirot_msgs::msg::ProfilingData();
+void Poirot::publish_stats(poirot_msgs::msg::FunctionStats stats) {
+  poirot_msgs::msg::ProfilingData msg;
   msg.system_info = this->system_info_;
-  msg.process_info = this->process_info_;
-  msg.function = it->second;
+  {
+    std::lock_guard<std::mutex> lock(this->process_info_mutex_);
+    msg.process_info = this->process_info_;
+  }
+  msg.function = std::move(stats);
   msg.timestamp = msg.function.call.timestamp;
 
   this->profiling_data_publisher_->publish(msg);

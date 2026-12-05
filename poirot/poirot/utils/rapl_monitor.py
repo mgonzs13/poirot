@@ -91,8 +91,37 @@ class RaplMonitor:
         # Lazy fallback rate window
         self._rate_window = RateWindow()
 
+        # Cached descriptors for the powercap counter and /proc/stat.
+        self._energy_fd = -1
+        self._stat_fd = -1
+
         self._load_rapl_package_path()
         self._initialize_rapl_max_energy()
+        self._open_rapl_files()
+
+    def __del__(self) -> None:
+        """Close the cached descriptors."""
+        try:
+            if self._energy_fd >= 0:
+                os.close(self._energy_fd)
+            if self._stat_fd >= 0:
+                os.close(self._stat_fd)
+        except OSError:
+            pass
+
+    def _open_rapl_files(self) -> None:
+        """Open the cached powercap and /proc/stat descriptors."""
+        if self._energy_fd < 0 and self._rapl_package_path:
+            energy_path = f"{self._rapl_package_path}/energy_uj"
+            try:
+                self._energy_fd = os.open(energy_path, os.O_RDONLY)
+            except OSError:
+                self._energy_fd = -1
+        if self._stat_fd < 0:
+            try:
+                self._stat_fd = os.open("/proc/stat", os.O_RDONLY)
+            except OSError:
+                self._stat_fd = -1
 
     @staticmethod
     def attribute_energy(
@@ -171,14 +200,16 @@ class RaplMonitor:
 
     def _read_energy_uj_locked(self) -> float:
         """Read accumulated RAPL energy; caller must hold _rapl_mutex."""
-        if not self._rapl_package_path:
+        if self._energy_fd < 0:
+            self._open_rapl_files()
+        if self._energy_fd < 0:
             return -1.0
 
-        energy_path = f"{self._rapl_package_path}/energy_uj"
-        if not os.path.exists(energy_path):
+        try:
+            data = os.pread(self._energy_fd, 64, 0)
+            current = float(data.decode("ascii", "ignore").strip())
+        except (OSError, ValueError):
             return -1.0
-
-        current = SysfsReader.read_double(energy_path)
         if current <= 0:
             return -1.0
 
@@ -210,11 +241,16 @@ class RaplMonitor:
 
     def _read_system_busy_us_locked(self) -> float:
         """Read system busy time from /proc/stat; caller holds _rapl_mutex."""
+        if self._stat_fd < 0:
+            self._open_rapl_files()
+        if self._stat_fd < 0:
+            return 0.0
+
         try:
-            with open("/proc/stat", "r") as file:
-                line = file.readline()
+            data = os.pread(self._stat_fd, 4096, 0)
+            line = data.decode("ascii", "ignore").splitlines()[0]
             clk_tck = float(os.sysconf("SC_CLK_TCK"))
-        except (OSError, ValueError):
+        except (OSError, ValueError, IndexError):
             return 0.0
 
         return self.parse_proc_stat_busy_us(line, clk_tck)

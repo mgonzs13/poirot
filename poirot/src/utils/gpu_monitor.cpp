@@ -18,6 +18,8 @@
 #include <array>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -120,6 +122,14 @@ GpuMonitor::GpuMonitor()
 }
 
 bool GpuMonitor::initialize() {
+  // GPU sampling is the most expensive metric source. Allow users running
+  // high-rate callbacks to trade it for a lower per-call cost.
+  const char *disable_gpu = std::getenv("POIROT_DISABLE_GPU");
+  if (disable_gpu != nullptr && disable_gpu[0] != '\0' &&
+      std::strcmp(disable_gpu, "0") != 0) {
+    return false;
+  }
+
   // Try NVML first (no subprocess, per-process utilization available)
   if (this->detect_nvidia_gpu_nvml()) {
     this->gpu_vendor_ = GpuVendor::NVIDIA;

@@ -72,6 +72,7 @@ struct ThreadProfilingContext {
   utils::EnergySnapshot start_cpu_snapshot;
   double start_gpu_energy_uj = 0.0;
   bool include_children = false;
+  bool sample_slow_metrics = true;
   struct rusage start_children_usage {};
   std::thread::id thread_id;
 };
@@ -97,7 +98,7 @@ public:
   /**
    * @brief Destructor for the Poirot profiler.
    */
-  ~Poirot() = default;
+  ~Poirot();
 
   /**
    * @brief Start profiling a function.
@@ -163,23 +164,40 @@ private:
   void read_process_data();
 
   /**
-   * @brief Publish profiling statistics for a specific function.
-   * @param function_name Name of the function whose statistics to publish.
+   * @brief Publish one profiling record.
+   * @param stats Statistics for the completed call.
    */
-  void publish_stats(const std::string &function_name);
+  void publish_stats(poirot_msgs::msg::FunctionStats stats);
+
+  /**
+   * @brief Return the latest GPU snapshot, sampling synchronously if needed.
+   */
+  struct GpuSample {
+    utils::ProcessGpuMetrics metrics;
+    double energy_uj = 0.0;
+    double utilization_us = 0.0;
+  };
+
+  GpuSample get_gpu_sample();
+
+  /**
+   * @brief Background GPU sampling loop.
+   */
+  void gpu_sampler_loop();
 
   /// @brief System information
   poirot_msgs::msg::SystemInfo system_info_;
   /// @brief Process information
   poirot_msgs::msg::ProcessInfo process_info_;
+  /// @brief Protects process_info_ while the thread count is refreshed.
+  mutable std::mutex process_info_mutex_;
 
   /// @brief Verbosity flag
   std::atomic<bool> verbose_{false};
 
-  /// @brief Storage (protected by shared_mutex for better read concurrency)
-  mutable std::shared_mutex statistics_mutex_;
-  /// @brief Profiling statistics
-  std::map<std::string, poirot_msgs::msg::FunctionStats> statistics_;
+  /// @brief Per-function call counters.
+  mutable std::mutex call_counts_mutex_;
+  std::map<std::string, int32_t> call_counts_;
 
   /// @brief Thread-local contexts storage
   mutable std::mutex contexts_mutex_;
@@ -198,6 +216,25 @@ private:
   utils::GpuMonitor gpu_monitor_;
   /// @brief Thread metrics tracker
   utils::ThreadMetrics thread_metrics_;
+
+  /// @brief Process-data refresh counter (thread count is not read per call)
+  std::atomic<int> process_data_counter_{0};
+
+  /// @brief Serializes the expensive GPU reads between the sampler and the
+  /// fallback path; never held by the call-boundary cache lookup.
+  mutable std::mutex gpu_read_mutex_;
+
+  /// @brief Cached GPU snapshot and background sampler
+  mutable std::mutex gpu_sample_mutex_;
+  GpuSample gpu_sample_;
+  bool gpu_sample_valid_ = false;
+  std::thread gpu_sampler_thread_;
+  std::atomic<bool> gpu_sampler_running_{false};
+  int gpu_sampler_period_ms_ = 0;
+
+  /// @brief Timing-only mode.
+  bool timing_only_ = false;
+  bool energy_disabled_ = false;
 
   // ============================================================================
   // ROS 2 Integration

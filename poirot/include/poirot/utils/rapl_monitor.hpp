@@ -87,9 +87,9 @@ public:
   RaplMonitor();
 
   /**
-   * @brief Default destructor.
+   * @brief Destructor; closes the cached powercap and /proc/stat descriptors.
    */
-  ~RaplMonitor() = default;
+  ~RaplMonitor();
 
   /**
    * @brief Read accumulated CPU energy consumption in microjoules.
@@ -157,6 +157,11 @@ protected:
   void load_rapl_package_path();
 
   /**
+   * @brief Open the cached powercap and /proc/stat descriptors.
+   */
+  void open_rapl_files();
+
+  /**
    * @brief Initialize maximum RAPL energy value.
    */
   void initialize_rapl_max_energy();
@@ -189,6 +194,9 @@ private:
   double last_rapl_energy_uj_ = 0.0;
   /// @brief Maximum RAPL energy value before wrap-around
   double rapl_max_energy_uj_ = 0.0;
+  /// @brief Cached descriptors for energy_uj and /proc/stat
+  int energy_fd_ = -1;
+  int stat_fd_ = -1;
 };
 
 } // namespace utils

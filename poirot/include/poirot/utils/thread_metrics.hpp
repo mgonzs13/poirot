@@ -29,6 +29,13 @@ struct ThreadIoBytes {
   int64_t write_bytes = 0;
 };
 
+/// @brief Combined resident memory and context-switch snapshot for one thread.
+struct ThreadStatus {
+  int64_t mem_kb = 0;
+  int64_t ctx_switches = 0;
+  int64_t cpu_time_us = 0;
+};
+
 /**
  * @class ThreadMetrics
  * @brief Utility class for reading thread-level metrics.
@@ -40,14 +47,17 @@ struct ThreadIoBytes {
 class ThreadMetrics {
 public:
   /**
-   * @brief Default constructor.
+   * @brief Constructor; opens the cached process memory descriptor.
    */
-  ThreadMetrics() = default;
+  ThreadMetrics();
 
   /**
-   * @brief Default destructor.
+   * @brief Destructor; closes the cached process memory descriptor.
    */
-  ~ThreadMetrics() = default;
+  ~ThreadMetrics();
+
+  ThreadMetrics(const ThreadMetrics &) = delete;
+  ThreadMetrics &operator=(const ThreadMetrics &) = delete;
 
   /**
    * @brief Read thread CPU time in microseconds.
@@ -60,6 +70,12 @@ public:
    * @return CPU time in microseconds.
    */
   int64_t read_process_cpu_time_us() const;
+
+  /**
+   * @brief Read resident memory and context switches with one status read.
+   * @return Combined snapshot.
+   */
+  ThreadStatus read_thread_status() const;
 
   /**
    * @brief Read thread memory usage in KB.
@@ -90,6 +106,10 @@ public:
    * @return Number of threads.
    */
   int read_num_threads() const;
+
+private:
+  /// @brief Cached descriptor for /proc/self/statm.
+  int statm_fd_ = -1;
 };
 
 } // namespace utils

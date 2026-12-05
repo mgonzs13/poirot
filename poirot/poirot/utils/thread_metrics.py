@@ -15,6 +15,7 @@
 import os
 import time
 import resource
+import threading
 from dataclasses import dataclass
 
 from .sysfs_reader import SysfsReader
@@ -33,9 +34,25 @@ class ThreadMetrics:
     Utility class for reading thread-level metrics.
 
     Provides methods for measuring CPU time, memory, I/O, and context
-    switches for the current thread. All methods are thread-safe and
-    read data for the calling thread.
+    switches for the current thread. The process memory and per-thread I/O
+    descriptors are cached and read with os.pread; context switches use
+    getrusage(RUSAGE_THREAD). All methods are thread-safe and read data for
+    the calling thread.
     """
+
+    def __init__(self) -> None:
+        """Initialize cached descriptors."""
+        self._statm_fd = -1
+        self._statm_pid = -1
+        self._io_local = threading.local()
+
+    def __del__(self) -> None:
+        """Close the cached process memory descriptor."""
+        try:
+            if self._statm_fd >= 0:
+                os.close(self._statm_fd)
+        except OSError:
+            pass
 
     def read_cpu_time_us(self) -> int:
         """
@@ -65,11 +82,28 @@ class ThreadMetrics:
 
     def read_memory_kb(self) -> int:
         """
-        Read thread memory usage in KB (VmRSS).
+        Read process resident memory in KB.
 
         Returns:
             Memory usage in KB.
         """
+        try:
+            pid = os.getpid()
+            if self._statm_fd < 0 or self._statm_pid != pid:
+                if self._statm_fd >= 0:
+                    os.close(self._statm_fd)
+                self._statm_fd = os.open("/proc/self/statm", os.O_RDONLY)
+                self._statm_pid = pid
+
+            data = os.pread(self._statm_fd, 128, 0).decode("ascii", "ignore")
+            fields = data.split()
+            if len(fields) >= 2:
+                page_kb = os.sysconf("SC_PAGE_SIZE") // 1024
+                return int(fields[1]) * page_kb
+        except (OSError, ValueError):
+            pass
+
+        # Fallback to the full status file.
         try:
             status_path = SysfsReader.get_thread_status_path("status")
             with open(status_path, "r") as f:
@@ -81,12 +115,7 @@ class ThreadMetrics:
         except (OSError, ValueError):
             pass
 
-        # Fallback to process RSS
-        try:
-            usage = resource.getrusage(resource.RUSAGE_SELF)
-            return usage.ru_maxrss  # In KB on Linux
-        except (ValueError, AttributeError):
-            return 0
+        return 0
 
     def read_io_bytes(self) -> IoBytes:
         """
@@ -98,11 +127,39 @@ class ThreadMetrics:
         io_bytes = IoBytes()
 
         try:
+            pid = os.getpid()
+            tid = threading.get_native_id()
+            state = self._io_local
+            fd = getattr(state, "fd", -1)
+            if (
+                fd < 0
+                or getattr(state, "pid", None) != pid
+                or getattr(state, "tid", None) != tid
+            ):
+                if fd >= 0:
+                    os.close(fd)
+                io_path = SysfsReader.get_thread_status_path("io")
+                fd = os.open(io_path, os.O_RDONLY)
+                state.fd = fd
+                state.pid = pid
+                state.tid = tid
+
+            data = os.pread(fd, 512, 0).decode("ascii", "ignore")
+            for line in data.splitlines():
+                if line.startswith("read_bytes:"):
+                    io_bytes.read_bytes = int(line.split(":", 1)[1].strip())
+                elif line.startswith("write_bytes:"):
+                    io_bytes.write_bytes = int(line.split(":", 1)[1].strip())
+            return io_bytes
+        except (OSError, ValueError):
+            pass
+
+        # Fallback to reopening the file.
+        try:
             io_path = SysfsReader.get_thread_status_path("io")
             with open(io_path, "r") as f:
                 for line in f:
                     if line.startswith("read_bytes:"):
-                        # grab part after ':' and strip
                         io_bytes.read_bytes = int(line.split(":", 1)[1].strip())
                     elif line.startswith("write_bytes:"):
                         io_bytes.write_bytes = int(line.split(":", 1)[1].strip())
@@ -119,27 +176,24 @@ class ThreadMetrics:
             Total number of context switches.
         """
         try:
-            status_path = SysfsReader.get_thread_status_path("status")
+            usage = resource.getrusage(resource.RUSAGE_THREAD)
+            return int(usage.ru_nvcsw + usage.ru_nivcsw)
+        except (OSError, AttributeError, ValueError):
+            pass
 
+        # Fallback to the status file.
+        try:
+            status_path = SysfsReader.get_thread_status_path("status")
             voluntary = 0
             nonvoluntary = 0
-
             with open(status_path, "r") as f:
                 for line in f:
                     if line.startswith("voluntary_ctxt_switches:"):
                         voluntary = int(line.split(":", 1)[1].strip())
                     elif line.startswith("nonvoluntary_ctxt_switches:"):
                         nonvoluntary = int(line.split(":", 1)[1].strip())
-
             return voluntary + nonvoluntary
         except (OSError, ValueError):
-            pass
-
-        # Fallback to resource usage
-        try:
-            usage = resource.getrusage(resource.RUSAGE_SELF)
-            return usage.ru_nvcsw + usage.ru_nivcsw
-        except (ValueError, AttributeError):
             return 0
 
     def get_pid(self) -> int:
@@ -159,15 +213,26 @@ class ThreadMetrics:
             Number of threads.
         """
         try:
-            # Reads /proc/self/status and
-            # returns 1 as default when the file cannot be parsed.
+            # Field 20 of /proc/self/stat is num_threads. After the
+            # parenthesized comm field, the state is field 3 (index 0), so
+            # num_threads is index 17.
+            with open("/proc/self/stat", "r") as f:
+                line = f.readline()
+            close_paren = line.rfind(")")
+            if close_paren >= 0:
+                fields = line[close_paren + 2 :].split()
+                if len(fields) > 17:
+                    return int(fields[17])
+        except (OSError, ValueError):
+            pass
+
+        # Fallback to /proc/self/status.
+        try:
             with open("/proc/self/status", "r") as f:
                 for line in f:
                     if line.startswith("Threads:"):
-                        return int(line.split(":")[1].strip())
+                        return int(line.split(":", 1)[1].strip())
         except (OSError, ValueError):
-            # Fall through to return default
             pass
 
-        # Returns 1 as default if it can't find the Threads: line
         return 1

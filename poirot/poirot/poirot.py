@@ -111,6 +111,9 @@ class Poirot:
         self._statistics: Dict[str, FunctionStats] = {}
         self._statistics_lock = threading.RLock()
 
+        # Process metadata is refreshed every 100 calls, not on every call.
+        self._process_data_counter = 0
+
         # Thread contexts
         self._thread_contexts: Dict[int, List[ThreadProfilingContext]] = {}
         self._contexts_lock = threading.Lock()
@@ -136,6 +139,7 @@ class Poirot:
 
         # Auto-configuration
         self._auto_configure()
+        self._read_process_data()
 
     def _auto_configure(self) -> None:
         """Auto-configure the profiler."""
@@ -218,25 +222,18 @@ class Poirot:
                 is process-wide: overlapping profiled windows may
                 mis-attribute child usage.
         """
-        self._read_process_data()
+        if self._process_data_counter % 100 == 0:
+            self._read_process_data()
+        self._process_data_counter += 1
 
-        # Build context for this call
+        # Build context for this call. The expensive start-side snapshots are
+        # taken before the measured window opens, so the profiler's own
+        # start-up cost is not charged to the profiled call.
         ctx = ThreadProfilingContext()
         ctx.thread_id = threading.get_ident()
         ctx.function_name = function_name
         ctx.file = file
         ctx.line = line
-        ctx.start_time = time.perf_counter()
-        ctx.start_cpu_time_us = self._thread_metrics.read_cpu_time_us()
-        ctx.start_process_cpu_time_us = self._thread_metrics.read_process_cpu_time_us()
-        ctx.start_mem_kb = self._thread_metrics.read_memory_kb()
-
-        io_bytes = self._thread_metrics.read_io_bytes()
-        ctx.start_io_read_bytes = io_bytes.read_bytes
-        ctx.start_io_write_bytes = io_bytes.write_bytes
-
-        ctx.start_context_switches = self._thread_metrics.read_context_switches()
-        ctx.start_cpu_snapshot = self._rapl_monitor.read_snapshot()
         ctx.include_children = include_children
         if include_children:
             try:
@@ -255,6 +252,18 @@ class Poirot:
             ctx.start_gpu_utilization_us = 0.0
             ctx.start_gpu_mem_kb = 0
             ctx.start_gpu_energy_uj = 0.0
+
+        ctx.start_mem_kb = self._thread_metrics.read_memory_kb()
+
+        io_bytes = self._thread_metrics.read_io_bytes()
+        ctx.start_io_read_bytes = io_bytes.read_bytes
+        ctx.start_io_write_bytes = io_bytes.write_bytes
+
+        ctx.start_context_switches = self._thread_metrics.read_context_switches()
+        ctx.start_cpu_snapshot = self._rapl_monitor.read_snapshot()
+        ctx.start_cpu_time_us = self._thread_metrics.read_cpu_time_us()
+        ctx.start_process_cpu_time_us = self._thread_metrics.read_process_cpu_time_us()
+        ctx.start_time = time.perf_counter()
 
         # Push context onto this thread's stack
         thread_id = threading.get_ident()
@@ -301,9 +310,6 @@ class Poirot:
             end_gpu_energy_uj = self._gpu_monitor.read_process_energy_uj()
             end_gpu_utilization_us = self._gpu_monitor.read_process_utilization_us()
             end_gpu_mem_kb = process_metrics.mem_used_kb
-
-        # Update process info (pid, thread count) after all timing metrics are captured.
-        self._read_process_data()
 
         # Pop context from this thread's stack and compute its attributed CPU
         # energy. The context lock is released before attribution, which
@@ -430,24 +436,20 @@ class Poirot:
                 file=sys.stderr,
             )
 
-        self._publish_stats(ctx.function_name)
+        self._publish_stats(stats)
 
-    def _publish_stats(self, function_name: str) -> None:
+    def _publish_stats(self, stats: FunctionStats) -> None:
         """Publish profiling statistics."""
         if self._publisher is None:
             return
 
-        with self._statistics_lock:
-            if function_name not in self._statistics:
-                return
+        msg = ProfilingData()
+        msg.system_info = self._system_info
+        msg.process_info = self._process_info
+        msg.function = stats
+        msg.timestamp = msg.function.call.timestamp
 
-            msg = ProfilingData()
-            msg.system_info = self._system_info
-            msg.process_info = self._process_info
-            msg.function = self._statistics[function_name]
-            msg.timestamp = msg.function.call.timestamp
-
-            self._publisher.publish(msg)
+        self._publisher.publish(msg)
 
     @classmethod
     def get_instance(cls) -> "Poirot":
