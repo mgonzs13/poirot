@@ -104,8 +104,10 @@ public:
    * @brief Attribute a measured package-energy delta to a thread.
    *
    * Uses the interval path when a measurable energy delta and at least
-   * MIN_INTERVAL_US of system busy time are available; otherwise falls
-   * back to the measured rate. Returns 0 when no usable data exists.
+   * MIN_INTERVAL_US of both system busy time and call CPU time are
+   * available; otherwise falls back to the measured rate. The call-side
+   * guard prevents a short call on a many-core host from being diluted by
+   * unrelated busy time. Returns 0 when no usable data exists.
    *
    * @param delta_energy_uj Package energy delta over the call interval.
    * @param delta_busy_us System busy CPU time delta over the call interval.

@@ -261,7 +261,8 @@ double RaplMonitor::attribute_energy(double delta_energy_uj,
     return 0.0;
   }
 
-  if (delta_energy_uj > 0.0 && delta_busy_us >= MIN_INTERVAL_US) {
+  if (delta_energy_uj > 0.0 && delta_busy_us >= MIN_INTERVAL_US &&
+      thread_cpu_delta_us >= MIN_INTERVAL_US) {
     double share = thread_cpu_delta_us / delta_busy_us;
     share = std::max(0.0, std::min(1.0, share));
     return delta_energy_uj * share;

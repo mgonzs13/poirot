@@ -37,6 +37,14 @@ TEST(RaplMonitorTest, AttributeEnergyUsesRateForShortIntervals) {
   EXPECT_DOUBLE_EQ(energy, 500.0);
 }
 
+TEST(RaplMonitorTest, AttributeEnergyUsesRateForShortCallOnBusyHost) {
+  // System busy time is long, but the call itself is only 5 ms. The call-side
+  // guard must force the rate path instead of diluting the call by unrelated
+  // busy time on other cores.
+  double energy = RaplMonitor::attribute_energy(1000.0, 100000.0, 5000.0, 0.2);
+  EXPECT_DOUBLE_EQ(energy, 1000.0);
+}
+
 TEST(RaplMonitorTest, AttributeEnergyUsesRateWhenNoEnergyDelta) {
   double energy = RaplMonitor::attribute_energy(0.0, 100000.0, 10000.0, 0.2);
   EXPECT_DOUBLE_EQ(energy, 2000.0);
