@@ -28,6 +28,7 @@ PoirotRecorderNode::PoirotRecorderNode()
   this->declare_parameter<int>("qos_depth", 10);
   this->declare_parameter<bool>("qos_reliable", true);
   this->declare_parameter<int64_t>("max_file_bytes", 0);
+  this->declare_parameter<int>("flush_interval_rows", 100);
 
   // Get the CSV file path
   this->csv_file_path_ = this->get_parameter("csv_file_path").as_string();
@@ -36,6 +37,9 @@ PoirotRecorderNode::PoirotRecorderNode()
   const int64_t max_file_bytes = this->get_parameter("max_file_bytes").as_int();
   this->max_file_bytes_ =
       max_file_bytes > 0 ? static_cast<uint64_t>(max_file_bytes) : 0;
+  const int flush_interval = this->get_parameter("flush_interval_rows").as_int();
+  this->flush_interval_rows_ =
+      flush_interval > 0 ? static_cast<size_t>(flush_interval) : 1;
 
   // Create parent directories if they don't exist
   std::filesystem::path file_path(this->csv_file_path_);
@@ -197,7 +201,10 @@ void PoirotRecorderNode::data_callback(
                          msg->function.call.data.energy_quality_flags_high)
                   << "\n";
 
-  this->csv_file_.flush(); // Ensure data is written to disk
+  if (this->flush_interval_rows_ <= 1 ||
+      this->record_count_ % this->flush_interval_rows_ == 0) {
+    this->csv_file_.flush();
+  }
 
   if (this->max_file_bytes_ > 0 &&
       static_cast<uint64_t>(this->csv_file_.tellp()) >=

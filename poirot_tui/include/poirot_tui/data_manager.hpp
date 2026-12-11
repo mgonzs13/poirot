@@ -96,7 +96,9 @@ enum class SortColumn {
   CPU_ENERGY,
   GPU_ENERGY,
   ENERGY,
-  CO2
+  CO2,
+  CPU_FREQ,
+  QUALITY
 };
 
 /**
@@ -113,7 +115,9 @@ enum class GraphDataType {
   CPU_ENERGY,
   GPU_ENERGY,
   ENERGY,
-  CO2
+  CO2,
+  CPU_FREQ,
+  QUALITY
 };
 
 /**

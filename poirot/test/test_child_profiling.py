@@ -113,3 +113,20 @@ def test_nested_calls_have_exclusive_energy():
         )
     finally:
         rclpy.shutdown()
+
+
+def test_timing_only_skips_slow_metrics(monkeypatch):
+    monkeypatch.setenv("POIROT_TIMING_ONLY", "1")
+    rclpy.init()
+    try:
+        profiler = Poirot()
+        profiler.start_profiling("timing_only_window", __file__, 0)
+        for _ in range(100000):
+            pass
+        profiler.stop_profiling()
+        data = profiler._statistics["timing_only_window"].call.data
+        assert data.cpu_time_us > 0
+        assert data.mem_kb == 0
+        assert data.cpu_energy_uj == 0.0
+    finally:
+        rclpy.shutdown()

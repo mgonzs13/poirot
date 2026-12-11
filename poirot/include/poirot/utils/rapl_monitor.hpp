@@ -24,6 +24,7 @@
 #include <mutex>
 #include <set>
 #include <string>
+#include <tuple>
 #include <vector>
 
 namespace poirot {
@@ -62,6 +63,10 @@ struct EnergySnapshot {
   double socket_energy_uj = 0.0;
   /// @brief True when the per-socket counter was read successfully.
   bool socket_valid = false;
+  /// @brief Hybrid core type (1 = E-core, 2 = P-core), or -1.
+  int core_type = -1;
+  /// @brief True when the CPU has SMT siblings.
+  bool smt_enabled = false;
 };
 
 /**
@@ -178,6 +183,9 @@ static constexpr uint8_t QUALITY_MULTI_PROCESS = 16;
 static constexpr uint8_t QUALITY_MULTI_SOCKET = 32;
 static constexpr uint8_t QUALITY_IDLE_NOT_CALIBRATED = 64;
 static constexpr uint8_t QUALITY_OVERLAP = 128;
+static constexpr double MIN_ENERGY_DELTA_UJ = 100.0;
+static constexpr int64_t BUSY_CACHE_US = 10000;
+static constexpr int64_t PACKAGE_CACHE_US = 100000;
 
 /**
  * @class EnergyMonitor
@@ -259,6 +267,16 @@ public:
    * @brief Return approximate cycles from CPU microseconds and MHz.
    */
   static double cpu_cycles(double cpu_time_us, double freq_mhz);
+
+  /**
+   * @brief Return False when a call is below the useful counter resolution.
+   */
+  static bool energy_resolution_ok(double dynamic_energy_uj);
+
+  /**
+   * @brief Return the last dynamic energy delta used for attribution.
+   */
+  double last_dynamic_energy_uj() const;
 
   /**
    * @brief Destructor; closes the cached powercap and /proc/stat descriptors.
@@ -376,6 +394,14 @@ private:
   static constexpr int64_t RATE_WINDOW_US = 250000;
   /// @brief Online CPU count.
   int cpu_count_ = 1;
+  /// @brief Last dynamic energy delta used for attribution.
+  double last_dynamic_energy_uj_ = 0.0;
+  /// @brief Per-CPU topology cache: socket, core type, SMT.
+  std::map<int, std::tuple<int, int, bool>> topology_cache_;
+  /// @brief Per-CPU busy-time cache: timestamp, busy microseconds.
+  std::map<int, std::pair<int64_t, double>> busy_cache_;
+  /// @brief Cached package total: timestamp, microjoules.
+  std::pair<int64_t, double> package_cache_{0, 0.0};
 
   /**
    * @brief Read an accumulated domain counter; caller holds rapl_mutex_.
@@ -388,6 +414,11 @@ private:
    * @brief Map a CPU id to the package index used by the counters.
    */
   int socket_for_cpu(int cpu_id) const;
+
+  /**
+   * @brief Return cached topology for a CPU.
+   */
+  std::tuple<int, int, bool> topology_for_cpu(int cpu_id);
 
   /**
    * @brief Read one package's domain counter; caller holds rapl_mutex_.

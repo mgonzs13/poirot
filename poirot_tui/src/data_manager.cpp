@@ -145,6 +145,12 @@ std::vector<FunctionRow> DataManager::get_sorted_rows(SortColumn column,
     case SortColumn::CO2:
       result = a.co2_ug < b.co2_ug;
       break;
+    case SortColumn::CPU_FREQ:
+      result = a.cpu_freq_mhz < b.cpu_freq_mhz;
+      break;
+    case SortColumn::QUALITY:
+      result = a.energy_quality_flags < b.energy_quality_flags;
+      break;
     }
     return ascending ? result : !result;
   };

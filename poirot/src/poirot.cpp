@@ -79,6 +79,16 @@ Poirot::Poirot()
   this->profiling_data_publisher_ =
       this->poirot_node_->create_publisher<poirot_msgs::msg::ProfilingData>(
           "poirot/data", qos);
+  const char *async_publish = std::getenv("POIROT_PUBLISH_ASYNC");
+  if (async_publish != nullptr && std::atoi(async_publish) != 0) {
+    this->async_publish_ = true;
+    const char *queue_env = std::getenv("POIROT_PUBLISH_QUEUE");
+    if (queue_env != nullptr && std::atoi(queue_env) > 0) {
+      this->publish_queue_max_ = static_cast<size_t>(std::atoi(queue_env));
+    }
+    this->publish_running_ = true;
+    this->publish_thread_ = std::thread(&Poirot::publish_loop, this);
+  }
   this->auto_configure();
   this->read_process_data();
 
@@ -111,6 +121,7 @@ Poirot::Poirot()
 }
 
 Poirot::~Poirot() {
+  this->stop_publish();
   this->gpu_sampler_running_.store(false);
   if (this->gpu_sampler_thread_.joinable()) {
     this->gpu_sampler_thread_.join();
@@ -512,6 +523,16 @@ void Poirot::stop_profiling() {
   if (!end_cpu_snapshot.package_valid) {
     high_flags |= 2;
   }
+  if (end_cpu_snapshot.core_type == 1) {
+    high_flags |= 8;
+  }
+  if (end_cpu_snapshot.smt_enabled) {
+    high_flags |= 16;
+  }
+  if (!utils::RaplMonitor::energy_resolution_ok(
+          this->rapl_monitor_.last_dynamic_energy_uj())) {
+    high_flags |= 32;
+  }
   call.data.energy_quality_flags_high = high_flags;
 
   call.data.total_energy_uj = total_energy_uj;
@@ -621,8 +642,40 @@ void Poirot::print_system_info() {
           "================================================================\n");
 }
 
+void Poirot::publish_loop() {
+  while (true) {
+    poirot_msgs::msg::ProfilingData msg;
+    {
+      std::unique_lock<std::mutex> lock(this->publish_mutex_);
+      this->publish_cv_.wait(lock, [this]() {
+        return !this->publish_running_ || !this->publish_queue_.empty();
+      });
+      if (!this->publish_running_ && this->publish_queue_.empty()) {
+        return;
+      }
+      msg = std::move(this->publish_queue_.front());
+      this->publish_queue_.pop_front();
+    }
+    if (this->profiling_data_publisher_) {
+      this->profiling_data_publisher_->publish(msg);
+    }
+  }
+}
+
+void Poirot::stop_publish() {
+  {
+    std::lock_guard<std::mutex> lock(this->publish_mutex_);
+    this->publish_running_ = false;
+  }
+  this->publish_cv_.notify_all();
+  if (this->publish_thread_.joinable()) {
+    this->publish_thread_.join();
+  }
+}
+
 void Poirot::publish_stats(poirot_msgs::msg::FunctionStats stats) {
   poirot_msgs::msg::ProfilingData msg;
+  msg.schema_version = poirot_msgs::msg::ProfilingData::SCHEMA_VERSION;
   msg.system_info = this->system_info_;
   {
     std::lock_guard<std::mutex> lock(this->process_info_mutex_);
@@ -631,6 +684,18 @@ void Poirot::publish_stats(poirot_msgs::msg::FunctionStats stats) {
   msg.function = std::move(stats);
   msg.timestamp = msg.function.call.timestamp;
 
+  if (this->async_publish_) {
+    {
+      std::lock_guard<std::mutex> lock(this->publish_mutex_);
+      if (this->publish_queue_.size() >= this->publish_queue_max_) {
+        this->dropped_messages_.fetch_add(1);
+        return;
+      }
+      this->publish_queue_.push_back(std::move(msg));
+    }
+    this->publish_cv_.notify_one();
+    return;
+  }
   this->profiling_data_publisher_->publish(msg);
 }
 

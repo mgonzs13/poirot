@@ -35,6 +35,9 @@ QUALITY_MULTI_PROCESS = 16
 QUALITY_MULTI_SOCKET = 32
 QUALITY_IDLE_NOT_CALIBRATED = 64
 QUALITY_OVERLAP = 128
+MIN_ENERGY_DELTA_UJ = 100.0
+BUSY_CACHE_US = 10_000
+PACKAGE_CACHE_US = 100_000
 
 
 @dataclass
@@ -54,6 +57,8 @@ class EnergySnapshot:
     socket_id: int = -1
     socket_energy_uj: float = 0.0
     socket_valid: bool = False
+    core_type: int = -1
+    smt_enabled: bool = False
 
 
 class DomainCounter:
@@ -219,6 +224,9 @@ class RaplMonitor:
         self._rapl_root: str = rapl_root
         self._cpu_root: str = cpu_root
         self._package_ids: list[int] = []
+        self._topology_cache: dict[int, tuple[int, int, bool]] = {}
+        self._busy_cache: dict[int, tuple[int, float]] = {}
+        self._package_cache: tuple[int, float] = (0, 0.0)
         # Domain name -> sysfs paths (one per package for core/package).
         self._domain_paths: dict[str, list[str]] = {}
         # Domain name -> wrap-aware counters.
@@ -227,6 +235,7 @@ class RaplMonitor:
         self._selected_domain: str = ""
         # Lazy fallback rate window.
         self._rate_window = RateWindow()
+        self._last_dynamic_energy_uj = 0.0
         # Lazy idle-energy window.
         self._idle_window = IdleWindow()
         self._idle_window.min_idle_fraction = idle_min_fraction
@@ -412,6 +421,16 @@ class RaplMonitor:
         """Return high-byte flags for the GPU sampler window."""
         return 1 if gpu_window_us > wall_time_us > 0.0 else 0
 
+    @property
+    def last_dynamic_energy_uj(self) -> float:
+        """Return the last dynamic energy delta used for attribution."""
+        return self._last_dynamic_energy_uj
+
+    @staticmethod
+    def energy_resolution_ok(dynamic_energy_uj: float) -> bool:
+        """Return False when a call is below the useful counter resolution."""
+        return dynamic_energy_uj >= MIN_ENERGY_DELTA_UJ
+
     @staticmethod
     def cpu_cycles(cpu_time_us: float, freq_mhz: float) -> float:
         """Return approximate cycles from CPU microseconds and MHz."""
@@ -484,6 +503,48 @@ class RaplMonitor:
                     self._add_domain(domains, "uncore", sub_path)
 
         return domains
+
+    def _topology(self, cpu_id: int) -> tuple[int, int, bool]:
+        """Return (socket, core_type, smt) for a CPU, cached once."""
+        if cpu_id < 0:
+            return (-1, -1, False)
+        cached = self._topology_cache.get(cpu_id)
+        if cached is not None:
+            return cached
+        topology = (
+            self._socket_for_cpu(cpu_id),
+            self._core_type(cpu_id),
+            self._smt_enabled(cpu_id),
+        )
+        self._topology_cache[cpu_id] = topology
+        return topology
+
+    def _core_type(self, cpu_id: int) -> int:
+        """Return the hybrid core type (1 = E-core, 2 = P-core), or -1."""
+        if cpu_id < 0:
+            return -1
+        path = os.path.join(
+            self._cpu_root, f"cpu{cpu_id}", "topology", "core_type"
+        )
+        try:
+            with open(path, "r") as handle:
+                return int(handle.read().strip())
+        except (OSError, ValueError):
+            return -1
+
+    def _smt_enabled(self, cpu_id: int) -> bool:
+        """Return True when the CPU has more than one SMT sibling."""
+        if cpu_id < 0:
+            return False
+        path = os.path.join(
+            self._cpu_root, f"cpu{cpu_id}", "topology", "thread_siblings_list"
+        )
+        try:
+            with open(path, "r") as handle:
+                siblings = handle.read().strip()
+        except OSError:
+            return False
+        return "," in siblings or "-" in siblings
 
     def _socket_for_cpu(self, cpu_id: int) -> int:
         """Map a CPU id to the package index used by the counters."""
@@ -565,6 +626,10 @@ class RaplMonitor:
 
     def _read_system_busy_us_locked(self, cpu_id: int = -1) -> float:
         """Read per-CPU busy time from /proc/stat; caller holds _rapl_mutex."""
+        now_us = time.monotonic_ns() // 1_000
+        cached = self._busy_cache.get(cpu_id)
+        if cached is not None and now_us - cached[0] < BUSY_CACHE_US:
+            return cached[1]
         if self._stat_fd < 0:
             self._stat_fd = self._open_stat_file()
         if self._stat_fd < 0:
@@ -580,8 +645,20 @@ class RaplMonitor:
         target = f"cpu{cpu_id}" if cpu_id >= 0 else "cpu"
         for line in lines:
             if line.startswith(target + " "):
-                return self.parse_proc_stat_line_busy_us(line, clk_tck)
-        return self.parse_proc_stat_busy_us(lines[0], clk_tck)
+                busy = self.parse_proc_stat_line_busy_us(line, clk_tck)
+                self._busy_cache[cpu_id] = (now_us, busy)
+                return busy
+        busy = self.parse_proc_stat_busy_us(lines[0], clk_tck)
+        self._busy_cache[cpu_id] = (now_us, busy)
+        return busy
+
+    def _cached_domain_sum_locked(
+        self, domain: str, cache: tuple[int, float], now_us: int
+    ) -> tuple[float, tuple[int, float]]:
+        if now_us - cache[0] < PACKAGE_CACHE_US:
+            return cache[1], cache
+        value = self._read_domain_uj_locked(domain)
+        return value, (now_us, value)
 
     @property
     def idle_rate_uj_per_us(self) -> float:
@@ -597,15 +674,17 @@ class RaplMonitor:
         """
         with self._rapl_mutex:
             cpu_id = self._read_cpu_id()
-            socket_id = self._socket_for_cpu(cpu_id)
+            socket_id, core_type, smt_enabled = self._topology(cpu_id)
+            now_us = time.monotonic_ns() // 1_000
             energy_uj = self._read_domain_uj_locked(self._selected_domain)
             socket_energy_uj = self._read_domain_for_socket_uj_locked(
                 self._selected_domain, socket_id
             )
-            package_uj = self._read_domain_uj_locked("package")
+            package_uj, self._package_cache = self._cached_domain_sum_locked(
+                "package", self._package_cache, now_us
+            )
             if package_uj < 0.0:
                 package_uj = energy_uj
-            now_us = time.monotonic_ns() // 1_000
 
             package_count = len(self._domain_paths.get("package", []))
             snapshot = EnergySnapshot(
@@ -619,6 +698,8 @@ class RaplMonitor:
                 socket_id=socket_id,
                 socket_energy_uj=max(0.0, socket_energy_uj),
                 socket_valid=socket_energy_uj >= 0.0,
+                core_type=core_type,
+                smt_enabled=smt_enabled,
                 domain=self._selected_domain,
                 package_count=package_count,
                 package_valid=package_count > 0 and package_uj >= 0.0,
@@ -686,6 +767,7 @@ class RaplMonitor:
         dynamic_energy_uj = self.dynamic_energy_uj(
             delta_energy_uj, delta_wall_us, idle_rate_uj_per_us
         )
+        self._last_dynamic_energy_uj = dynamic_energy_uj
 
         return self.attribute_energy(
             dynamic_energy_uj,

@@ -250,6 +250,8 @@ def test_socket_attribution_uses_thread_package(tmp_path, monkeypatch):
         topology = cpu_root / f"cpu{cpu}" / "topology"
         topology.mkdir(parents=True)
         (topology / "physical_package_id").write_text(f"{package}\n")
+        (topology / "core_type").write_text("1\n")
+        (topology / "thread_siblings_list").write_text("0,1\n")
 
     monkeypatch.setattr(RaplMonitor, "_read_cpu_id", staticmethod(lambda: 1))
     monitor = RaplMonitor(str(tmp_path), cpu_root=str(cpu_root))
@@ -262,3 +264,8 @@ def test_socket_attribution_uses_thread_package(tmp_path, monkeypatch):
     snapshot = monitor.read_snapshot()
     assert snapshot.socket_energy_uj == pytest.approx(200.0)
     assert snapshot.energy_uj == pytest.approx(300.0)
+
+
+def test_energy_resolution_flag():
+    assert RaplMonitor.energy_resolution_ok(150.0) is True
+    assert RaplMonitor.energy_resolution_ok(50.0) is False

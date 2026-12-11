@@ -17,7 +17,9 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <ctime>
 #include <fstream>
 #include <sstream>
@@ -46,15 +48,74 @@ Co2Info Co2Manager::get_co2_info() {
   return this->get_co2_factor(country_code);
 }
 
+std::string Co2Manager::co2_cache_path() {
+  const char *override_path = std::getenv("POIROT_CO2_CACHE");
+  if (override_path != nullptr && override_path[0] != '\0') {
+    return override_path;
+  }
+  const char *home = std::getenv("HOME");
+  return std::string(home != nullptr ? home : ".") +
+         "/.cache/poirot/co2_factor.csv";
+}
+
+Co2Info Co2Manager::load_cached_factor(const std::string &country_code) {
+  Co2Info info;
+  std::ifstream input(co2_cache_path());
+  if (!input.is_open()) {
+    return info;
+  }
+  std::string stored_country;
+  std::string stored_factor;
+  std::string stored_date;
+  if (!std::getline(input, stored_country) ||
+      !std::getline(input, stored_factor) || !std::getline(input, stored_date)) {
+    return info;
+  }
+  if (stored_country != country_code) {
+    return info;
+  }
+  try {
+    const double factor = std::stod(stored_factor);
+    if (factor > 0.0) {
+      info.country_code = country_code;
+      info.co2_factor_kg_per_kwh = factor;
+      info.date = stored_date;
+      info.co2_factor_loaded = true;
+    }
+  } catch (const std::exception &) {
+  }
+  return info;
+}
+
+void Co2Manager::store_cached_factor(const Co2Info &info) {
+  try {
+    const std::filesystem::path path(co2_cache_path());
+    if (path.has_parent_path()) {
+      std::filesystem::create_directories(path.parent_path());
+    }
+    std::ofstream output(path, std::ios::out | std::ios::trunc);
+    if (output.is_open()) {
+      output << info.country_code << "\n"
+             << info.co2_factor_kg_per_kwh << "\n"
+             << info.date << "\n";
+    }
+  } catch (const std::exception &) {
+  }
+}
+
 Co2Info Co2Manager::get_co2_factor(const std::string &country_code) {
 
   Co2Info co2_info;
   co2_info.country_code = country_code;
+  const Co2Info cached = this->load_cached_factor(country_code);
+  const auto fallback = [&]() {
+    return cached.co2_factor_loaded ? cached : co2_info;
+  };
 
   // Get API key from environment
   const char *api_key = std::getenv("EMBER_KEY");
   if (!api_key) {
-    return co2_info;
+    return fallback();
   }
 
   // Convert to ISO3
@@ -64,13 +125,13 @@ Co2Info Co2Manager::get_co2_factor(const std::string &country_code) {
     if (it != this->iso2_to_iso3_.end()) {
       iso3 = it->second;
     } else {
-      return co2_info;
+      return fallback();
     }
   }
 
   CURL *curl = curl_easy_init();
   if (!curl) {
-    return co2_info;
+    return fallback();
   }
 
   std::string response_data;
@@ -91,13 +152,13 @@ Co2Info Co2Manager::get_co2_factor(const std::string &country_code) {
   curl_easy_cleanup(curl);
 
   if (res != CURLE_OK) {
-    return co2_info;
+    return fallback();
   }
 
   // Parse the JSON data
   rapidjson::Document j;
   if (j.Parse(response_data.c_str()).HasParseError()) {
-    return co2_info;
+    return fallback();
   }
 
   if (j.HasMember("data") && j["data"].IsArray() && !j["data"].Empty()) {
@@ -118,11 +179,12 @@ Co2Info Co2Manager::get_co2_factor(const std::string &country_code) {
       co2_info.co2_factor_loaded = true;
       co2_info.co2_factor_kg_per_kwh = value / 1000.0;
       co2_info.date = entry["date"].GetString();
+      this->store_cached_factor(co2_info);
       return co2_info;
     }
   }
 
-  return co2_info;
+  return fallback();
 }
 
 std::string Co2Manager::get_system_timezone() {

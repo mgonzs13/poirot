@@ -129,6 +129,33 @@ class Poirot:
         self._rapl_monitor = RaplMonitor()
         self._gpu_monitor = GpuMonitor()
         self._thread_metrics = ThreadMetrics()
+        self._timing_only = os.environ.get("POIROT_TIMING_ONLY", "0") not in (
+            "0",
+            "",
+        )
+        self._gpu_sampler_stop = threading.Event()
+        self._gpu_sampler_thread = None
+        self._gpu_sample_lock = threading.Lock()
+        self._gpu_sample = (0.0, 0.0, 0)
+        self._publish_queue = None
+        self._publish_thread = None
+        self._dropped_messages = 0
+        if os.environ.get("POIROT_PUBLISH_ASYNC", "0") not in ("0", ""):
+            depth = max(1, int(os.environ.get("POIROT_PUBLISH_QUEUE", "1000")))
+            self._publish_queue = queue.Queue(maxsize=depth)
+            self._publish_thread = threading.Thread(
+                target=self._publish_loop, daemon=True
+            )
+            self._publish_thread.start()
+        sampler_hz = int(os.environ.get("POIROT_GPU_SAMPLER_HZ", "0") or "0")
+        if sampler_hz > 0 and self._gpu_monitor.is_available():
+            period = max(0.01, 1.0 / sampler_hz)
+            self._gpu_sampler_thread = threading.Thread(
+                target=self._gpu_sampler_loop,
+                args=(period,),
+                daemon=True,
+            )
+            self._gpu_sampler_thread.start()
 
         # ROS 2 integration
         self._node: Optional[Node] = None
@@ -153,6 +180,56 @@ class Poirot:
         # Auto-configuration
         self._auto_configure()
         self._read_process_data()
+
+    def _gpu_sampler_loop(self, period_s: float) -> None:
+        """Advance the GPU energy accumulator off the callback path."""
+        while not self._gpu_sampler_stop.is_set():
+            try:
+                energy = self._gpu_monitor.read_process_energy_uj()
+                metrics = self._gpu_monitor.read_process_metrics()
+                utilization = self._gpu_monitor.read_process_utilization_us()
+                with self._gpu_sample_lock:
+                    self._gpu_sample = (
+                        energy,
+                        utilization,
+                        metrics.mem_used_kb,
+                    )
+            except Exception:
+                pass
+            self._gpu_sampler_stop.wait(period_s)
+
+    def _publish_loop(self) -> None:
+        """Publish queued profiling messages off the callback path."""
+        while True:
+            msg = self._publish_queue.get()
+            if msg is None:
+                return
+            self._publisher.publish(msg)
+
+    def _gpu_metrics(self) -> tuple[float, float, int]:
+        """Return GPU energy, utilization time, and memory use."""
+        if self._gpu_sampler_thread is not None:
+            with self._gpu_sample_lock:
+                return self._gpu_sample
+        metrics = self._gpu_monitor.read_process_metrics()
+        return (
+            self._gpu_monitor.read_process_energy_uj(),
+            self._gpu_monitor.read_process_utilization_us(),
+            metrics.mem_used_kb,
+        )
+
+    def shutdown(self) -> None:
+        """Stop the background sampler/publisher and drop the singleton."""
+        if self._publish_queue is not None:
+            self._publish_queue.put(None)
+            if self._publish_thread is not None:
+                self._publish_thread.join(timeout=1.0)
+                self._publish_thread = None
+        self._gpu_sampler_stop.set()
+        if self._gpu_sampler_thread is not None:
+            self._gpu_sampler_thread.join(timeout=1.0)
+            self._gpu_sampler_thread = None
+        Poirot.reset_instance()
 
     def _auto_configure(self) -> None:
         """Auto-configure the profiler."""
@@ -256,25 +333,25 @@ class Poirot:
                 # mis-attributing.
                 ctx.include_children = False
 
-        if self._gpu_monitor.is_available():
-            process_metrics = self._gpu_monitor.read_process_metrics()
-            ctx.start_gpu_energy_uj = self._gpu_monitor.read_process_energy_uj()
-            ctx.start_gpu_utilization_us = self._gpu_monitor.read_process_utilization_us()
-            ctx.start_gpu_mem_kb = process_metrics.mem_used_kb
+        if not self._timing_only and self._gpu_monitor.is_available():
+            (
+                ctx.start_gpu_energy_uj,
+                ctx.start_gpu_utilization_us,
+                ctx.start_gpu_mem_kb,
+            ) = self._gpu_metrics()
         else:
             ctx.start_gpu_utilization_us = 0.0
             ctx.start_gpu_mem_kb = 0
             ctx.start_gpu_energy_uj = 0.0
 
-        ctx.start_mem_kb = self._thread_metrics.read_memory_kb()
-
-        io_bytes = self._thread_metrics.read_io_bytes()
-        ctx.start_io_read_bytes = io_bytes.read_bytes
-        ctx.start_io_write_bytes = io_bytes.write_bytes
-
-        ctx.start_context_switches = self._thread_metrics.read_context_switches()
-        ctx.start_cpu_snapshot = self._rapl_monitor.read_snapshot()
-        ctx.start_cpu_context = self._thread_metrics.read_cpu_context()
+        if not self._timing_only:
+            ctx.start_mem_kb = self._thread_metrics.read_memory_kb()
+            io_bytes = self._thread_metrics.read_io_bytes()
+            ctx.start_io_read_bytes = io_bytes.read_bytes
+            ctx.start_io_write_bytes = io_bytes.write_bytes
+            ctx.start_context_switches = self._thread_metrics.read_context_switches()
+            ctx.start_cpu_snapshot = self._rapl_monitor.read_snapshot()
+            ctx.start_cpu_context = self._thread_metrics.read_cpu_context()
         ctx.start_cpu_time_us = self._thread_metrics.read_cpu_time_us()
         ctx.start_process_cpu_time_us = self._thread_metrics.read_process_cpu_time_us()
         ctx.start_time = time.perf_counter()
@@ -293,15 +370,21 @@ class Poirot:
         end_time = time.perf_counter()
         end_cpu_time_us = self._thread_metrics.read_cpu_time_us()
         end_process_cpu_time_us = self._thread_metrics.read_process_cpu_time_us()
-        end_mem_kb = self._thread_metrics.read_memory_kb()
+        end_mem_kb = 0
+        end_io_read_bytes = 0
+        end_io_write_bytes = 0
+        end_context_switches = 0
+        end_cpu_context = CpuContext()
+        end_cpu_snapshot = EnergySnapshot()
 
-        end_io_bytes = self._thread_metrics.read_io_bytes()
-        end_io_read_bytes = end_io_bytes.read_bytes
-        end_io_write_bytes = end_io_bytes.write_bytes
-
-        end_context_switches = self._thread_metrics.read_context_switches()
-        end_cpu_context = self._thread_metrics.read_cpu_context()
-        end_cpu_snapshot = self._rapl_monitor.read_snapshot()
+        if not self._timing_only:
+            end_mem_kb = self._thread_metrics.read_memory_kb()
+            end_io_bytes = self._thread_metrics.read_io_bytes()
+            end_io_read_bytes = end_io_bytes.read_bytes
+            end_io_write_bytes = end_io_bytes.write_bytes
+            end_context_switches = self._thread_metrics.read_context_switches()
+            end_cpu_context = self._thread_metrics.read_cpu_context()
+            end_cpu_snapshot = self._rapl_monitor.read_snapshot()
 
         # Child usage must be read at the call boundary, together with the
         # other end metrics. Peek at the top context's flag without popping it.
@@ -321,11 +404,12 @@ class Poirot:
         end_gpu_utilization_us = 0.0
         end_gpu_mem_kb = 0
         end_gpu_energy_uj = 0.0
-        if self._gpu_monitor.is_available():
-            process_metrics = self._gpu_monitor.read_process_metrics()
-            end_gpu_energy_uj = self._gpu_monitor.read_process_energy_uj()
-            end_gpu_utilization_us = self._gpu_monitor.read_process_utilization_us()
-            end_gpu_mem_kb = process_metrics.mem_used_kb
+        if not self._timing_only and self._gpu_monitor.is_available():
+            (
+                end_gpu_energy_uj,
+                end_gpu_utilization_us,
+                end_gpu_mem_kb,
+            ) = self._gpu_metrics()
 
         # Pop context from this thread's stack and compute its attributed CPU
         # energy. The context lock is released before attribution, which
@@ -478,6 +562,14 @@ class Poirot:
             and ctx.start_cpu_snapshot.socket_id == end_cpu_snapshot.socket_id
         ):
             high_flags |= 4
+        if end_cpu_snapshot.core_type == 1:
+            high_flags |= 8
+        if end_cpu_snapshot.smt_enabled:
+            high_flags |= 16
+        if not self._rapl_monitor.energy_resolution_ok(
+            self._rapl_monitor.last_dynamic_energy_uj
+        ):
+            high_flags |= 32
         call.data.energy_quality_flags_high = high_flags
 
         call.data.total_energy_uj = total_energy_uj
@@ -525,12 +617,19 @@ class Poirot:
             return
 
         msg = ProfilingData()
+        msg.schema_version = ProfilingData.SCHEMA_VERSION
         msg.system_info = self._system_info
         msg.process_info = self._process_info
         msg.function = stats
         msg.timestamp = msg.function.call.timestamp
 
-        self._publisher.publish(msg)
+        if self._publish_queue is not None:
+            try:
+                self._publish_queue.put_nowait(msg)
+            except queue.Full:
+                self._dropped_messages += 1
+        else:
+            self._publisher.publish(msg)
 
     @classmethod
     def reset_instance(cls) -> None:

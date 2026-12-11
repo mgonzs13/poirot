@@ -70,29 +70,67 @@ class Co2Manager:
         country_code = self.get_country_from_timezone(timezone)
         return self._get_co2_factor(country_code)
 
+    @staticmethod
+    def _cache_path() -> str:
+        return os.environ.get(
+            "POIROT_CO2_CACHE",
+            os.path.expanduser("~/.cache/poirot/co2_factor.json"),
+        )
+
+    def _load_cached_factor(self, country: str) -> Co2Info | None:
+        try:
+            with open(self._cache_path(), "r") as handle:
+                data = json.load(handle)
+            if (
+                data.get("country_code") == country
+                and float(data.get("co2_factor_kg_per_kwh", 0.0)) > 0.0
+            ):
+                return Co2Info(
+                    country_code=country,
+                    date=str(data.get("date", "")),
+                    co2_factor_loaded=True,
+                    co2_factor_kg_per_kwh=float(data["co2_factor_kg_per_kwh"]),
+                )
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+        return None
+
+    def _store_cached_factor(self, info: Co2Info) -> None:
+        try:
+            path = self._cache_path()
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as handle:
+                json.dump(
+                    {
+                        "country_code": info.country_code,
+                        "co2_factor_kg_per_kwh": info.co2_factor_kg_per_kwh,
+                        "date": info.date,
+                    },
+                    handle,
+                )
+        except OSError:
+            pass
+
     def _get_co2_factor(self, country: str) -> Co2Info:
         """
         Download CO2 factor for a specific country from Ember API.
-        Args:
-            country: Country name (e.g., "Spain").
-        Returns:
-            CO2 factor information as a Co2Info object.
-        """
 
+        Falls back to the last successful factor cached on disk when the
+        API is unavailable, so a network failure does not report zero.
+        """
         co2_info = Co2Info()
         co2_info.country_code = country
+        cached = self._load_cached_factor(country)
 
-        # Get API key from environment
         api_key = os.getenv("EMBER_KEY")
         if not api_key:
-            return co2_info
+            return cached or co2_info
 
         try:
             country = self._iso2_to_iso3.get(country)
         except KeyError:
-            return co2_info
+            return cached or co2_info
 
-        # Fetch CO2 intensity data from Ember API
         try:
             url = f"{EMBER_API_BASE_URL}/carbon-intensity/monthly?api_key={api_key}&entity_code={country}"
             request = urllib.request.Request(url, headers={"User-Agent": "Poirot/1.0"})
@@ -116,15 +154,16 @@ class Co2Manager:
                     factor = last_entry["emissions_intensity_gco2_per_kwh"] / 1000.0
                     date = last_entry["date"]
                 except (KeyError, IndexError):
-                    return co2_info
+                    return cached or co2_info
 
             co2_info.co2_factor_loaded = True
             co2_info.co2_factor_kg_per_kwh = factor
             co2_info.date = date
+            self._store_cached_factor(co2_info)
             return co2_info
 
         except Exception:
-            return co2_info
+            return cached or co2_info
 
     def get_country_from_timezone(self, timezone: str) -> str:
         """

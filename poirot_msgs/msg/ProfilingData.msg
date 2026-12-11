@@ -1,3 +1,6 @@
+uint16 SCHEMA_VERSION=1
+uint16 schema_version 1
+
 builtin_interfaces/Time timestamp           # When this profiling data was recorded
 SystemInfo system_info                      # System information
 ProcessInfo process_info                    # Process information

@@ -22,7 +22,9 @@
 
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdlib>
+#include <deque>
 #include <cstring>
 #include <map>
 #include <mutex>
@@ -240,6 +242,17 @@ private:
   bool gpu_sample_valid_ = false;
   std::thread gpu_sampler_thread_;
   std::atomic<bool> gpu_sampler_running_{false};
+  bool async_publish_ = false;
+  size_t publish_queue_max_ = 1000;
+  std::deque<poirot_msgs::msg::ProfilingData> publish_queue_;
+  std::mutex publish_mutex_;
+  std::condition_variable publish_cv_;
+  std::thread publish_thread_;
+  bool publish_running_ = false;
+  std::atomic<uint64_t> dropped_messages_{0};
+
+  void publish_loop();
+  void stop_publish();
   int gpu_sampler_period_ms_ = 0;
 
   /// @brief Timing-only mode.

@@ -17,9 +17,11 @@ POIROT reads the Linux `powercap` counters. The selected domain is reported in `
 
 When the `core` domain is absent, POIROT falls back to `package` and sets `QUALITY_DOMAIN_FALLBACK`. Treat that as a warning, not a validation.
 
+On a multi-package host, totals are summed across packages. Attribution uses the package the thread ran on (`cpu_id` → `physical_package_id`). If the start and end sockets differ, or the mapping is unavailable, POIROT falls back to the summed total and sets `QUALITY_SOCKET_FALLBACK`.
+
 ## Idle-subtracted dynamic energy
 
-RAPL package/core counters include static and leakage power. POIROT learns an idle energy rate from mostly idle windows and subtracts it before attributing a call:
+RAPL package/core counters include static and leakage power. POIROT learns an idle energy rate from windows in which the *profiled process* used little CPU, so a single busy core on a small host does not block calibration. It subtracts the learned baseline before attributing a call:
 
 ```text
 dynamic_energy = max(0, measured_delta - idle_rate * delta_wall_time)
@@ -44,6 +46,19 @@ For short calls, the 250 ms fallback rate is also idle-subtracted. A call below 
 
 `cpu_energy_exclusive_uj` excludes direct child calls. For nested regions, aggregate the leaves or use the exclusive value, not the parent total.
 
+The high byte (`energy_quality_flags_high`) carries the remaining caveats:
+
+| Flag | Value | Meaning |
+|---|---:|---|
+| `QUALITY_GPU_WINDOW` | 1 | The GPU energy read covers a longer window than the call. |
+| `QUALITY_PACKAGE_FALLBACK` | 2 | The package-domain total was unavailable; the selected domain was used. |
+| `QUALITY_SOCKET_FALLBACK` | 4 | Per-socket attribution was not possible; the summed total was used. |
+| `QUALITY_HYBRID_CORE` | 8 | The call ran on an E-core. |
+| `QUALITY_SMT` | 16 | The CPU has SMT siblings enabled. |
+| `QUALITY_COUNTER_RESOLUTION` | 32 | The dynamic energy delta is below the useful counter resolution. |
+
+`busy_us` is the busy time of the CPU the thread ran on, not the aggregate `/proc/stat` `cpu` line. This is a better denominator for short calls but still inherits the 10 ms jiffy resolution.
+
 ## When per-call energy is not valid
 
 - **External CPU load.** Other processes change the package energy and the busy-time denominator. Do not compare per-call energy across runs with different background load.
@@ -58,3 +73,5 @@ For short calls, the 250 ms fallback rate is also idle-subtracted. A call below 
 3. Run baseline and profiled versions in alternating order, with the same workload, duration, and repetitions.
 4. Report `cpu_freq_mhz`, `cpu_cycles`, and `cpu_energy_domain` with the result. Prefer cycles over CPU seconds when the frequency is not fixed.
 5. Keep the paired confidence interval and the quality flags; do not quote an absolute cost from one host as portable.
+
+The recorder writes `schema_version` as its first CSV column and supports `qos_depth`, `qos_reliable`, and `max_file_bytes` for backpressure and rotation. Publisher QoS can be overridden with `POIROT_QOS_DEPTH` and `POIROT_QOS_RELIABLE`.

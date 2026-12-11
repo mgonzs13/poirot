@@ -233,7 +233,9 @@ void TuiRenderer::render_table_view(const DataManager &data_manager) {
                                  {"CPU-E(uJ)", 16, SortColumn::CPU_ENERGY},
                                  {"GPU-E(uJ)", 16, SortColumn::GPU_ENERGY},
                                  {"Enrg(uJ)", 16, SortColumn::ENERGY},
-                                 {"CO2(ug)", 15, SortColumn::CO2}};
+                                 {"CO2(ug)", 15, SortColumn::CO2},
+                                 {"Freq(MHz)", 12, SortColumn::CPU_FREQ},
+                                 {"Q", 5, SortColumn::QUALITY}};
 
   // Calculate total table width
   int total_table_width = 0;
@@ -463,6 +465,26 @@ void TuiRenderer::render_table_view(const DataManager &data_manager) {
       mvprintw(row_y, print_x, "%-*.2f",
                std::min(columns[13].width, this->terminal_width_ - print_x),
                row.co2_ug);
+    }
+
+    x += columns[13].width;
+
+    // CPU frequency
+    if (x < this->terminal_width_ && x + columns[14].width > 0) {
+      int print_x = std::max(0, x);
+      mvprintw(row_y, print_x, "%-*.0f",
+               std::min(columns[14].width, this->terminal_width_ - print_x),
+               row.cpu_freq_mhz);
+    }
+
+    x += columns[14].width;
+
+    // Quality flags
+    if (x < this->terminal_width_ && x + columns[15].width > 0) {
+      int print_x = std::max(0, x);
+      mvprintw(row_y, print_x, "%-*u",
+               std::min(columns[15].width, this->terminal_width_ - print_x),
+               static_cast<unsigned>(row.energy_quality_flags));
     }
 
     if (i == this->selected_row_) {
@@ -1530,6 +1552,10 @@ std::string TuiRenderer::get_column_name(SortColumn col) const {
     return "Energy";
   case SortColumn::CO2:
     return "CO2";
+  case SortColumn::CPU_FREQ:
+    return "CPU Frequency";
+  case SortColumn::QUALITY:
+    return "Quality Flags";
   default:
     return "Unknown";
   }

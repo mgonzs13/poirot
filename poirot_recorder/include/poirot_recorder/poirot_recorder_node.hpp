@@ -75,6 +75,8 @@ private:
   size_t record_count_;
   /// @brief Maximum CSV size before rotation (0 = unlimited).
   uint64_t max_file_bytes_ = 0;
+  /// @brief Flush every N rows (1 = every row).
+  size_t flush_interval_rows_ = 100;
 };
 
 } // namespace poirot_recorder

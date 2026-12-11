@@ -420,3 +420,8 @@ TEST(RaplMonitorTest, SocketAttributionUsesThreadPackage) {
 
   fs::remove_all(root);
 }
+
+TEST(RaplMonitorTest, EnergyResolutionFlag) {
+  EXPECT_TRUE(RaplMonitor::energy_resolution_ok(150.0));
+  EXPECT_FALSE(RaplMonitor::energy_resolution_ok(50.0));
+}

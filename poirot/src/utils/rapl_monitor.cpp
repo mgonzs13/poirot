@@ -148,6 +148,15 @@ uint8_t RaplMonitor::gpu_window_flags(double wall_time_us,
   return gpu_window_us > wall_time_us && wall_time_us > 0.0 ? 1 : 0;
 }
 
+bool RaplMonitor::energy_resolution_ok(double dynamic_energy_uj) {
+  return dynamic_energy_uj >= MIN_ENERGY_DELTA_UJ;
+}
+
+double RaplMonitor::last_dynamic_energy_uj() const {
+  std::lock_guard<std::mutex> lock(this->rapl_mutex_);
+  return this->last_dynamic_energy_uj_;
+}
+
 double RaplMonitor::cpu_cycles(double cpu_time_us, double freq_mhz) {
   if (cpu_time_us <= 0.0 || freq_mhz <= 0.0) {
     return 0.0;
@@ -326,6 +335,36 @@ double DomainCounter::read(int descriptor) {
 
 int RaplMonitor::open_stat_file() const { return open("/proc/stat", O_RDONLY); }
 
+std::tuple<int, int, bool> RaplMonitor::topology_for_cpu(int cpu_id) {
+  auto cached = this->topology_cache_.find(cpu_id);
+  if (cached != this->topology_cache_.end()) {
+    return cached->second;
+  }
+  const int socket_id = this->socket_for_cpu(cpu_id);
+  int core_type = -1;
+  bool smt = false;
+  if (cpu_id >= 0) {
+    std::ifstream core_type_file(this->cpu_root_ + "/cpu" +
+                                 std::to_string(cpu_id) +
+                                 "/topology/core_type");
+    if (core_type_file.is_open()) {
+      core_type_file >> core_type;
+    }
+    std::ifstream siblings_file(this->cpu_root_ + "/cpu" +
+                                std::to_string(cpu_id) +
+                                "/topology/thread_siblings_list");
+    if (siblings_file.is_open()) {
+      std::string siblings;
+      std::getline(siblings_file, siblings);
+      smt = siblings.find(',') != std::string::npos ||
+            siblings.find('-') != std::string::npos;
+    }
+  }
+  const auto value = std::make_tuple(socket_id, core_type, smt);
+  this->topology_cache_[cpu_id] = value;
+  return value;
+}
+
 int RaplMonitor::socket_for_cpu(int cpu_id) const {
   if (cpu_id < 0) {
     return -1;
@@ -402,6 +441,15 @@ double RaplMonitor::idle_rate_uj_per_us() const {
 }
 
 double RaplMonitor::read_system_busy_us_locked(int cpu_id) {
+  const int64_t now_us =
+      std::chrono::duration_cast<std::chrono::microseconds>(
+          std::chrono::steady_clock::now().time_since_epoch())
+          .count();
+  auto cached = this->busy_cache_.find(cpu_id);
+  if (cached != this->busy_cache_.end() &&
+      now_us - cached->second.first < BUSY_CACHE_US) {
+    return cached->second.second;
+  }
   if (this->stat_fd_ < 0) {
     this->stat_fd_ = this->open_stat_file();
   }
@@ -422,7 +470,9 @@ double RaplMonitor::read_system_busy_us_locked(int cpu_id) {
       cpu_id >= 0 ? "cpu" + std::to_string(cpu_id) + " " : "cpu ";
   while (std::getline(stream, line)) {
     if (line.rfind(target, 0) == 0) {
-      return this->parse_proc_stat_line_busy_us(line, clk_tck);
+      const double busy = this->parse_proc_stat_line_busy_us(line, clk_tck);
+      this->busy_cache_[cpu_id] = {now_us, busy};
+      return busy;
     }
   }
   return 0.0;
@@ -444,7 +494,15 @@ EnergySnapshot RaplMonitor::read_snapshot() {
 
   const double energy_uj =
       this->read_domain_uj_locked(this->selected_domain_);
-  double package_uj = this->read_domain_uj_locked("package");
+  const int64_t package_now_us =
+      std::chrono::duration_cast<std::chrono::microseconds>(
+          std::chrono::steady_clock::now().time_since_epoch())
+          .count();
+  double package_uj = this->package_cache_.second;
+  if (package_now_us - this->package_cache_.first >= PACKAGE_CACHE_US) {
+    package_uj = this->read_domain_uj_locked("package");
+    this->package_cache_ = {package_now_us, package_uj};
+  }
   if (package_uj < 0.0) {
     package_uj = energy_uj;
   }
@@ -454,7 +512,10 @@ EnergySnapshot RaplMonitor::read_snapshot() {
           .count();
 
   const int cpu_id = sched_getcpu();
-  const int socket_id = this->socket_for_cpu(cpu_id);
+  const auto topology = this->topology_for_cpu(cpu_id);
+  const int socket_id = std::get<0>(topology);
+  const int core_type = std::get<1>(topology);
+  const bool smt_enabled = std::get<2>(topology);
   const double socket_energy_uj = this->read_domain_for_socket_uj_locked(
       this->selected_domain_, socket_id);
 
@@ -473,6 +534,8 @@ EnergySnapshot RaplMonitor::read_snapshot() {
   snapshot.process_cpu_us = read_process_cpu_us_now();
   snapshot.cpu_id = cpu_id;
   snapshot.socket_id = socket_id;
+  snapshot.core_type = core_type;
+  snapshot.smt_enabled = smt_enabled;
 
   const double attribution_energy_uj =
       snapshot.socket_valid ? snapshot.socket_energy_uj : snapshot.energy_uj;
@@ -504,6 +567,7 @@ double RaplMonitor::calculate_call_energy_uj(const EnergySnapshot &start,
   const double dynamic_energy_uj = RaplMonitor::dynamic_energy_uj(
       delta_energy_uj, static_cast<double>(delta_wall_us),
       this->idle_window_.rate_uj_per_us);
+  this->last_dynamic_energy_uj_ = dynamic_energy_uj;
   return this->attribute_energy(dynamic_energy_uj, delta_busy_us,
                                 thread_cpu_delta_us,
                                 this->rate_window_.rate_uj_per_busy_us);

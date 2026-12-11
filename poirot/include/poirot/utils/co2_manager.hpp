@@ -115,6 +115,21 @@ private:
   void load_iso_mapping(std::string iso_country_codes_file_path);
 
   /**
+   * @brief Return the cache path for the last successful CO2 factor.
+   */
+  static std::string co2_cache_path();
+
+  /**
+   * @brief Load the last successful factor for a country.
+   */
+  Co2Info load_cached_factor(const std::string &country_code);
+
+  /**
+   * @brief Store a successful factor for a country.
+   */
+  void store_cached_factor(const Co2Info &info);
+
+  /**
    * @brief Parse CSV data to extract ISO mappings.
    * @param csv_data Raw CSV data string.
    */
