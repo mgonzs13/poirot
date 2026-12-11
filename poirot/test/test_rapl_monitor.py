@@ -317,3 +317,18 @@ def test_core_type_falls_back_to_max_frequency(tmp_path, monkeypatch):
     monitor = RaplMonitor(str(tmp_path), cpu_root=str(cpu_root))
     assert monitor._core_type(0) == 2
     assert monitor._core_type(1) == 1
+
+
+def test_nested_core_domain_is_discovered(tmp_path):
+    package = tmp_path / "intel-rapl:0"
+    core = package / "intel-rapl:0:0"
+    core.mkdir(parents=True)
+    (package / "name").write_text("package-0\n")
+    (package / "energy_uj").write_text("1000\n")
+    (package / "max_energy_range_uj").write_text("1000000000\n")
+    (core / "name").write_text("core\n")
+    (core / "energy_uj").write_text("1000\n")
+    (core / "max_energy_range_uj").write_text("1000000000\n")
+    monitor = RaplMonitor(str(tmp_path))
+    assert monitor._selected_domain == "core"
+    assert "core" in monitor._counters

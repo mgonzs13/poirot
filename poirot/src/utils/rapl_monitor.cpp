@@ -280,12 +280,22 @@ RaplMonitor::discover_domains() {
     this->package_ids_.push_back(digits.empty()
                                      ? static_cast<int>(this->package_ids_.size())
                                      : std::stoi(digits));
+
+    std::vector<std::string> candidates;
+    for (fs::directory_iterator it(package_path, error), end;
+         !error && it != end; it.increment(error)) {
+      candidates.push_back(it->path().string());
+    }
+    error.clear();
     for (const auto &entry : entries) {
       const std::string base = fs::path(entry).filename().string();
-      if (base.rfind(package_entry + ":", 0) != 0) {
-        continue;
+      if (base.rfind(package_entry + ":", 0) == 0) {
+        candidates.push_back(entry);
       }
-      const std::string name_path = entry + "/name";
+    }
+
+    for (const auto &sub_path : candidates) {
+      const std::string name_path = sub_path + "/name";
       if (!fs::exists(name_path, error) || error) {
         error.clear();
         continue;
@@ -294,9 +304,9 @@ RaplMonitor::discover_domains() {
       std::transform(sub_name.begin(), sub_name.end(), sub_name.begin(),
                      [](unsigned char c) { return std::tolower(c); });
       if (sub_name == "core") {
-        add("core", entry);
+        add("core", sub_path);
       } else if (sub_name == "uncore") {
-        add("uncore", entry);
+        add("uncore", sub_path);
       }
     }
   }

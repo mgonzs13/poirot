@@ -501,10 +501,20 @@ class RaplMonitor:
             ).strip()
             digits = "".join(ch for ch in package_name if ch.isdigit())
             self._package_ids.append(int(digits) if digits else len(self._package_ids))
-            for entry in entries:
-                if not entry.startswith(package_entry + ":"):
-                    continue
-                sub_path = os.path.join(self._rapl_root, entry)
+            candidates = []
+            try:
+                candidates.extend(
+                    os.path.join(package_path, entry)
+                    for entry in os.listdir(package_path)
+                )
+            except OSError:
+                pass
+            candidates.extend(
+                os.path.join(self._rapl_root, entry)
+                for entry in entries
+                if entry.startswith(package_entry + ":")
+            )
+            for sub_path in candidates:
                 name_path = os.path.join(sub_path, "name")
                 if not os.path.exists(name_path):
                     continue
