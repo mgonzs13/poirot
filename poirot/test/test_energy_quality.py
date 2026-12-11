@@ -63,6 +63,7 @@ def test_data_message_has_energy_context_fields():
         "cpu_freq_mhz",
         "cpu_cycles",
         "cpu_energy_exclusive_uj",
+        "cpu_selected_energy_uj",
         "energy_quality_flags",
         "cpu_energy_domain",
     } <= fields

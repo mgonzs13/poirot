@@ -469,6 +469,11 @@ class Poirot:
         cpu_total_energy_delta_uj = self._rapl_monitor.package_energy_delta_uj(
             ctx.start_cpu_snapshot, end_cpu_snapshot
         )
+        cpu_selected_energy_delta_uj = (
+            end_cpu_snapshot.energy_uj - ctx.start_cpu_snapshot.energy_uj
+            if ctx.start_cpu_snapshot.valid and end_cpu_snapshot.valid
+            else 0.0
+        )
         gpu_energy_delta_uj = end_gpu_energy_uj - ctx.start_gpu_energy_uj
         gpu_window_us = (
             int(self._gpu_monitor.last_interval_us)
@@ -511,6 +516,7 @@ class Poirot:
         call.data.child_cpu_time_us = int(child_cpu_delta_us)
         call.data.child_energy_uj = child_energy_uj
         call.data.cpu_total_energy_uj = cpu_total_energy_delta_uj
+        call.data.cpu_selected_energy_uj = cpu_selected_energy_delta_uj
 
         cpu_freq_mhz = self._rapl_monitor.mean_freq_mhz(
             ctx.start_cpu_context.freq_mhz, end_cpu_context.freq_mhz

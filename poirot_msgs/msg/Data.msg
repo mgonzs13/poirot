@@ -12,7 +12,8 @@ int64 io_write_bytes                  # Bytes written during call
 int64 ctx_switches                    # Context switches during call
 
 float64 cpu_energy_uj                 # CPU energy consumed in microjoules
-float64 cpu_total_energy_uj           # Total CPU energy consumed in microjoules
+float64 cpu_total_energy_uj           # Total package energy consumed in microjoules
+float64 cpu_selected_energy_uj        # Raw selected-domain (core) energy in microjoules
 float64 gpu_energy_uj                 # GPU energy consumed in microjoules
 float64 total_energy_uj               # Total energy (CPU + GPU) in microjoules
 float64 co2_ug                        # CO2 emissions in micrograms

@@ -441,6 +441,10 @@ void Poirot::stop_profiling() {
   double cpu_total_energy_delta_uj =
       utils::RaplMonitor::package_energy_delta_uj(ctx.start_cpu_snapshot,
                                                   end_cpu_snapshot);
+  const double cpu_selected_energy_delta_uj =
+      (ctx.start_cpu_snapshot.valid && end_cpu_snapshot.valid)
+          ? end_cpu_snapshot.energy_uj - ctx.start_cpu_snapshot.energy_uj
+          : 0.0;
   double gpu_energy_delta_uj = end_gpu_energy_uj - ctx.start_gpu_energy_uj;
   const int64_t gpu_window_us =
       this->gpu_monitor_.is_available()
@@ -486,6 +490,7 @@ void Poirot::stop_profiling() {
   call.data.child_cpu_time_us = static_cast<int64_t>(child_cpu_delta_us);
   call.data.child_energy_uj = child_energy_uj;
   call.data.cpu_total_energy_uj = cpu_total_energy_delta_uj;
+  call.data.cpu_selected_energy_uj = cpu_selected_energy_delta_uj;
 
   const double cpu_freq_mhz = utils::RaplMonitor::mean_freq_mhz(
       ctx.start_cpu_context.freq_mhz, end_cpu_context.freq_mhz);

@@ -100,7 +100,7 @@ void PoirotRecorderNode::write_csv_header() {
       << "function_name,file,line,call_count,wall_time_us,"
       << "cpu_time_us,process_cpu_time_us,system_cpu_time_us,"
       << "memory_kb,io_read_bytes,io_write_bytes,"
-      << "ctx_switches,cpu_energy_uj,cpu_total_energy_uj,"
+      << "ctx_switches,cpu_energy_uj,cpu_total_energy_uj,cpu_selected_energy_uj,"
       << "cpu_energy_exclusive_uj,cpu_energy_domain,cpu_id,"
       << "cpu_freq_mhz,cpu_cycles,energy_quality_flags,"
       << "gpu_mem_kb,gpu_energy_uj,gpu_utilization_percent,"
@@ -194,6 +194,7 @@ void PoirotRecorderNode::data_callback(
                   << msg->function.call.data.ctx_switches << ","
                   << msg->function.call.data.cpu_energy_uj << ","
                   << msg->function.call.data.cpu_total_energy_uj << ","
+                  << msg->function.call.data.cpu_selected_energy_uj << ","
                   << msg->function.call.data.cpu_energy_exclusive_uj << ","
                   << this->escape_csv(msg->function.call.data.cpu_energy_domain)
                   << "," << msg->function.call.data.cpu_id << ","
