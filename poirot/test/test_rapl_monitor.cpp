@@ -143,13 +143,14 @@ TEST(RaplMonitorTest, CalculateCallEnergyUsesIntervalPath) {
 }
 
 TEST(RaplMonitorTest, SelectsCoreDomain) {
-  std::map<std::string, std::string> domains{
-      {"package", "/tmp/package"}, {"core", "/tmp/core"}};
+  std::map<std::string, std::vector<std::string>> domains{
+      {"package", {"/tmp/package"}}, {"core", {"/tmp/core"}}};
   EXPECT_EQ(RaplMonitor::select_domain(domains), "core");
 }
 
 TEST(RaplMonitorTest, FallsBackToPackageDomain) {
-  std::map<std::string, std::string> domains{{"package", "/tmp/package"}};
+  std::map<std::string, std::vector<std::string>> domains{
+      {"package", {"/tmp/package"}}};
   EXPECT_EQ(RaplMonitor::select_domain(domains), "package");
 }
 
@@ -170,7 +171,7 @@ TEST(IdleWindowTest, LearnsIdleRateAndIgnoresBusyWindows) {
   window.update(0, 1000.0, 1000.0, 250000, 8, 0.10);
   window.update(250000, 1250.0, 3000.0, 250000, 8, 0.10);
   EXPECT_DOUBLE_EQ(window.rate_uj_per_us, 0.001);
-  window.update(500000, 3000.0, 2000000.0, 250000, 8, 0.10);
+  window.update(500000, 3000.0, 2000000.0, 250000, 8, 0.10, 100000.0);
   EXPECT_DOUBLE_EQ(window.rate_uj_per_us, 0.001);
 }
 
@@ -290,4 +291,60 @@ TEST(RaplMonitorTest, SnapshotDomainRequiresValidSnapshot) {
   EXPECT_EQ(RaplMonitor::snapshot_domain(invalid, valid), "core");
   EXPECT_EQ(RaplMonitor::snapshot_domain(valid, invalid), "core");
   EXPECT_EQ(RaplMonitor::snapshot_domain(invalid, invalid), "");
+}
+
+TEST(RaplMonitorTest, SumsMultiplePackages) {
+  namespace fs = std::filesystem;
+  const fs::path root =
+      fs::temp_directory_path() /
+      ("poirot-multi-socket-" + std::to_string(getpid()));
+  fs::remove_all(root);
+  auto write = [](const fs::path &path, const std::string &text) {
+    std::ofstream out(path);
+    out << text;
+  };
+  for (int package = 0; package < 2; ++package) {
+    const fs::path package_dir = root / ("intel-rapl:" + std::to_string(package));
+    fs::create_directories(package_dir);
+    write(package_dir / "name", "package-" + std::to_string(package) + "\n");
+    write(package_dir / "energy_uj", "1000\n");
+    write(package_dir / "max_energy_range_uj", "1000000000\n");
+    for (int sub = 0; sub < 2; ++sub) {
+      const fs::path sub_dir = root / ("intel-rapl:" + std::to_string(package) +
+                                       ":" + std::to_string(sub));
+      fs::create_directories(sub_dir);
+      write(sub_dir / "name", sub == 0 ? "core\n" : "uncore\n");
+      write(sub_dir / "energy_uj", "1000\n");
+      write(sub_dir / "max_energy_range_uj", "1000000000\n");
+    }
+  }
+
+  RaplMonitor monitor(root.string());
+  auto snapshot = monitor.read_snapshot();
+  ASSERT_EQ(snapshot.package_count, 2);
+  ASSERT_TRUE(snapshot.package_valid);
+
+  write(root / "intel-rapl:0" / "energy_uj", "1200\n");
+  write(root / "intel-rapl:1" / "energy_uj", "1300\n");
+  write(root / "intel-rapl:0:0" / "energy_uj", "1100\n");
+  write(root / "intel-rapl:1:0" / "energy_uj", "1200\n");
+  EXPECT_DOUBLE_EQ(monitor.read_energy_uj(), 500.0);
+  EXPECT_DOUBLE_EQ(monitor.read_selected_energy_uj(), 300.0);
+
+  fs::remove_all(root);
+}
+
+
+TEST(IdleWindowTest, LearnsWithHighSystemBusyLowProcessCpu) {
+  poirot::utils::IdleWindow window;
+  window.update(0, 1000.0, 1000.0, 250000, 8, 0.10, 0.0);
+  window.update(250000, 1250.0, 2000000.0, 250000, 8, 0.10, 10000.0);
+  EXPECT_DOUBLE_EQ(window.rate_uj_per_us, 0.001);
+}
+
+TEST(IdleWindowTest, IgnoresHighProcessCpu) {
+  poirot::utils::IdleWindow window;
+  window.update(0, 1000.0, 1000.0, 250000, 8, 0.10, 0.0);
+  window.update(250000, 1250.0, 2000000.0, 250000, 8, 0.10, 100000.0);
+  EXPECT_DOUBLE_EQ(window.rate_uj_per_us, 0.0);
 }

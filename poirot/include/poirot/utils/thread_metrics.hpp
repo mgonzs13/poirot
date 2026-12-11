@@ -15,8 +15,12 @@
 #ifndef POIROT__UTILS__THREAD_METRICS_HPP_
 #define POIROT__UTILS__THREAD_METRICS_HPP_
 
+#include <chrono>
 #include <cstdint>
+#include <map>
+#include <mutex>
 #include <string>
+#include <utility>
 
 namespace poirot {
 namespace utils {
@@ -103,6 +107,11 @@ public:
   CpuContext read_cpu_context() const;
 
   /**
+   * @brief Return the number of frequency cache hits (test observability).
+   */
+  uint64_t frequency_cache_hits() const;
+
+  /**
    * @brief Read resident memory and context switches with one status read.
    * @return Combined snapshot.
    */
@@ -141,6 +150,12 @@ public:
 private:
   /// @brief Cached descriptor for /proc/self/statm.
   int statm_fd_ = -1;
+  /// @brief Per-CPU frequency cache and hit counter.
+  mutable std::mutex freq_mutex_;
+  mutable std::map<int,
+                   std::pair<double, std::chrono::steady_clock::time_point>>
+      freq_cache_;
+  mutable uint64_t freq_cache_hits_ = 0;
 };
 
 } // namespace utils

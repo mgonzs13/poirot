@@ -80,7 +80,7 @@ void PoirotRecorderNode::write_csv_header() {
       << "cpu_energy_exclusive_uj,cpu_energy_domain,cpu_id,"
       << "cpu_freq_mhz,cpu_cycles,energy_quality_flags,"
       << "gpu_mem_kb,gpu_energy_uj,gpu_utilization_percent,"
-      << "total_energy_uj,co2_ug\n";
+      << "total_energy_uj,co2_ug,gpu_window_us,energy_quality_flags_high\n";
 }
 
 void PoirotRecorderNode::data_callback(
@@ -162,7 +162,11 @@ void PoirotRecorderNode::data_callback(
 
                   // Total energy
                   << msg->function.call.data.total_energy_uj << ","
-                  << msg->function.call.data.co2_ug << "\n";
+                  << msg->function.call.data.co2_ug << ","
+                  << msg->function.call.data.gpu_window_us << ","
+                  << static_cast<int>(
+                         msg->function.call.data.energy_quality_flags_high)
+                  << "\n";
 
   this->csv_file_.flush(); // Ensure data is written to disk
 

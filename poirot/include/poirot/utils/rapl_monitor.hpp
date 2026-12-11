@@ -22,7 +22,9 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <string>
+#include <vector>
 
 namespace poirot {
 namespace utils {
@@ -46,6 +48,12 @@ struct EnergySnapshot {
   bool valid = false;
   /// @brief Selected domain name ("core", "package", or empty).
   std::string domain;
+  /// @brief Number of packages discovered (1 on a single-socket host).
+  int package_count = 0;
+  /// @brief True when the package-domain total was read successfully.
+  bool package_valid = false;
+  /// @brief Process CPU time at the snapshot in microseconds.
+  double process_cpu_us = 0.0;
 };
 
 /**
@@ -99,6 +107,8 @@ struct IdleWindow {
   double start_busy_us = 0.0;
   /// @brief Busy fraction below which a window counts as idle.
   double min_idle_fraction = 0.10;
+  /// @brief Process CPU time at window start in microseconds.
+  double start_process_cpu_us = 0.0;
 
   /**
    * @brief Refresh the idle rate when a mostly idle window has elapsed.
@@ -110,7 +120,8 @@ struct IdleWindow {
    * @param min_idle_fraction Busy fraction below which the window is idle.
    */
   void update(int64_t now_us, double energy_uj, double busy_us,
-              int64_t window_us, int cpu_count, double min_idle_fraction);
+              int64_t window_us, int cpu_count, double min_idle_fraction,
+              double process_cpu_us = 0.0);
 };
 
 /**
@@ -154,6 +165,9 @@ static constexpr uint8_t QUALITY_NESTED = 2;
 static constexpr uint8_t QUALITY_FREQ_CHANGED = 4;
 static constexpr uint8_t QUALITY_DOMAIN_FALLBACK = 8;
 static constexpr uint8_t QUALITY_MULTI_PROCESS = 16;
+static constexpr uint8_t QUALITY_MULTI_SOCKET = 32;
+static constexpr uint8_t QUALITY_IDLE_NOT_CALIBRATED = 64;
+static constexpr uint8_t QUALITY_OVERLAP = 128;
 
 /**
  * @class EnergyMonitor
@@ -175,8 +189,8 @@ public:
    * @param domains Domain name -> sysfs path.
    * @return "core" when present, otherwise "package", otherwise empty.
    */
-  static std::string
-  select_domain(const std::map<std::string, std::string> &domains);
+  static std::string select_domain(
+      const std::map<std::string, std::vector<std::string>> &domains);
 
   /**
    * @brief Return the non-idle part of a measured energy delta.
@@ -219,7 +233,16 @@ public:
   static uint8_t quality_flags(double thread_cpu_delta_us,
                                double delta_busy_us, bool has_parent,
                                int start_cpu_id, int end_cpu_id,
-                               const std::string &domain);
+                               const std::string &domain,
+                               int package_count = 1,
+                               bool idle_calibrated = true,
+                               bool overlap = false,
+                               double process_cpu_delta_us = 0.0);
+
+  /**
+   * @brief Return high-byte flags for the GPU sampler window.
+   */
+  static uint8_t gpu_window_flags(double wall_time_us, double gpu_window_us);
 
   /**
    * @brief Return approximate cycles from CPU microseconds and MHz.
@@ -252,6 +275,11 @@ public:
    * @return Accumulated selected-domain energy in microjoules, or -1.0.
    */
   double read_selected_energy_uj();
+
+  /**
+   * @brief Return the learned idle energy rate in uJ per wall microsecond.
+   */
+  double idle_rate_uj_per_us() const;
 
   /// @brief Minimum interval for the measured attribution path (20 ms).
   static constexpr double MIN_INTERVAL_US = 20000.0;
@@ -318,7 +346,7 @@ protected:
    * @brief Discover package/core/uncore domains and open their counters.
    * @return Domain name -> sysfs path.
    */
-  std::map<std::string, std::string> discover_domains();
+  std::map<std::string, std::vector<std::string>> discover_domains();
 
   /**
    * @brief Open /proc/stat, returning -1 on failure.
@@ -352,10 +380,10 @@ private:
   mutable std::mutex rapl_mutex_;
   /// @brief Root of the powercap hierarchy.
   std::string rapl_root_;
-  /// @brief Domain name -> sysfs path.
-  std::map<std::string, std::string> domain_paths_;
-  /// @brief Domain name -> wrap-aware counter.
-  std::map<std::string, std::unique_ptr<DomainCounter>> counters_;
+  /// @brief Domain name -> sysfs paths (one per package for core/package).
+  std::map<std::string, std::vector<std::string>> domain_paths_;
+  /// @brief Domain name -> wrap-aware counters.
+  std::map<std::string, std::vector<std::unique_ptr<DomainCounter>>> counters_;
   /// @brief Selected domain name (core preferred).
   std::string selected_domain_;
   /// @brief Cached descriptor for /proc/stat.

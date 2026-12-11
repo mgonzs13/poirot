@@ -39,3 +39,22 @@ TEST(EnergyQualityTest, CleanCallHasNoFlags) {
 TEST(EnergyQualityTest, ComputesCycles) {
   EXPECT_DOUBLE_EQ(RaplMonitor::cpu_cycles(1000.0, 3000.0), 3000000.0);
 }
+
+TEST(EnergyQualityTest, FlagsUncalibratedIdle) {
+  auto flags = RaplMonitor::quality_flags(50000.0, 50000.0, false, 3, 3,
+                                          "core", 1, false);
+  EXPECT_TRUE(flags & poirot::utils::QUALITY_IDLE_NOT_CALIBRATED);
+}
+
+TEST(EnergyQualityTest, FlagsOverlapAndMultiProcess) {
+  auto flags = RaplMonitor::quality_flags(50000.0, 50000.0, false, 3, 3,
+                                          "core", 1, true, true, 100000.0);
+  EXPECT_TRUE(flags & poirot::utils::QUALITY_OVERLAP);
+  EXPECT_TRUE(flags & poirot::utils::QUALITY_MULTI_PROCESS);
+}
+
+TEST(EnergyQualityTest, GpuWindowFlag) {
+  EXPECT_EQ(RaplMonitor::gpu_window_flags(1000.0, 2000.0), 1);
+  EXPECT_EQ(RaplMonitor::gpu_window_flags(2000.0, 1000.0), 0);
+  EXPECT_EQ(RaplMonitor::gpu_window_flags(0.0, 1000.0), 0);
+}

@@ -118,6 +118,7 @@ class GpuMonitor:
         self._last_power_w = 0.0
         self._last_share = 0.0
         self._accumulated_share_us = 0.0
+        self._last_interval_us = 0.0
 
         self._initialize()
 
@@ -287,6 +288,11 @@ class GpuMonitor:
         metrics = self.read_process_metrics(pid)
         return metrics.is_using_gpu
 
+    @property
+    def last_interval_us(self) -> float:
+        """Return the interval covered by the last energy read."""
+        return self._last_interval_us
+
     def read_process_energy_uj(self, pid: int = 0) -> float:
         """
         Read per-process accumulated GPU energy in microjoules.
@@ -331,6 +337,7 @@ class GpuMonitor:
             if dt_us <= 0.0:
                 return self._accumulated_process_energy_uj
 
+            self._last_interval_us = dt_us
             power_w = self._nvml.read_power_w()
             device_utilization = self._nvml.read_device_utilization()
             power = self.select_power_w(
@@ -362,6 +369,7 @@ class GpuMonitor:
         with self._energy_mutex:
             current_time = time.time()
             elapsed_s = current_time - self._last_process_energy_read_time
+            self._last_interval_us = max(0.0, elapsed_s * 1_000_000.0)
 
             # Update timestamp regardless to avoid gaps
             self._last_process_energy_read_time = current_time

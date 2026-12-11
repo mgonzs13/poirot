@@ -28,6 +28,7 @@
 #include <mutex>
 #include <shared_mutex>
 #include <string>
+#include <set>
 #include <thread>
 #include <vector>
 
@@ -203,6 +204,8 @@ private:
 
   /// @brief Thread-local contexts storage
   mutable std::mutex contexts_mutex_;
+  /// @brief Threads with an open profiled window.
+  std::set<std::thread::id> open_windows_;
   /// @brief Map of thread IDs to their profiling context stacks
   std::map<std::thread::id, std::vector<ThreadProfilingContext>>
       thread_contexts_;

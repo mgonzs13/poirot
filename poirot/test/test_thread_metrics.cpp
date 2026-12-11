@@ -128,3 +128,15 @@ TEST(ThreadMetricsTest, CpuContextIsSafeWhenUnavailable) {
   EXPECT_GE(context.cpu_id, -1);
   EXPECT_GE(context.freq_mhz, 0.0);
 }
+
+TEST(ThreadMetricsTest, FrequencyCacheRecordsHits) {
+  poirot::utils::ThreadMetrics metrics;
+  const int cpu = metrics.read_cpu_id();
+  if (cpu < 0) {
+    GTEST_SKIP() << "sched_getcpu unavailable";
+  }
+  metrics.read_cpu_freq_mhz(cpu);
+  const auto before = metrics.frequency_cache_hits();
+  metrics.read_cpu_freq_mhz(cpu);
+  EXPECT_GT(metrics.frequency_cache_hits(), before);
+}

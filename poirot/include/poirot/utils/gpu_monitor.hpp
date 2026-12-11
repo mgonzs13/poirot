@@ -138,6 +138,11 @@ public:
   double read_process_energy_uj(pid_t pid = 0);
 
   /**
+   * @brief Return the interval covered by the last energy read in us.
+   */
+  double last_interval_us() const;
+
+  /**
    * @brief Read the accumulated attributed GPU utilization x time.
    *
    * Monotonic accumulator in microseconds of attributed share time. The
@@ -312,6 +317,8 @@ private:
   double last_share_ = 0.0;
   /// @brief Accumulated attributed share x time in microseconds
   double accumulated_share_us_ = 0.0;
+  /// @brief Interval covered by the last per-process energy read in us.
+  double last_interval_us_ = 0.0;
 };
 
 } // namespace utils

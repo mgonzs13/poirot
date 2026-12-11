@@ -842,6 +842,7 @@ double GpuMonitor::read_process_energy_uj(pid_t pid) {
   if (dt_us <= 0.0) {
     return this->accumulated_process_energy_uj_;
   }
+  this->last_interval_us_ = dt_us;
 
   double power_w = 0.0;
   bool power_valid = this->nvml_.read_power_w(power_w);
@@ -867,6 +868,11 @@ double GpuMonitor::read_process_energy_uj(pid_t pid) {
   return this->accumulated_process_energy_uj_;
 }
 
+double GpuMonitor::last_interval_us() const {
+  std::lock_guard<std::recursive_mutex> lock(this->energy_mutex_);
+  return this->last_interval_us_;
+}
+
 double GpuMonitor::read_process_energy_uj_legacy(pid_t pid) {
   auto now = std::chrono::steady_clock::now();
 
@@ -880,6 +886,7 @@ double GpuMonitor::read_process_energy_uj_legacy(pid_t pid) {
       static_cast<double>(std::chrono::duration_cast<std::chrono::microseconds>(
                               now - this->last_process_energy_read_time_)
                               .count());
+  this->last_interval_us_ = elapsed_us;
 
   // Update timestamp regardless of GPU usage to avoid time gaps
   this->last_process_energy_read_time_ = now;

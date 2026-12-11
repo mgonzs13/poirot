@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include <fcntl.h>
+#include <time.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -51,10 +52,11 @@ RaplMonitor::~RaplMonitor() {
   }
 }
 
-std::string
-RaplMonitor::select_domain(const std::map<std::string, std::string> &domains) {
+std::string RaplMonitor::select_domain(
+    const std::map<std::string, std::vector<std::string>> &domains) {
   for (const char *name : {"core", "package"}) {
-    if (domains.find(name) != domains.end()) {
+    auto it = domains.find(name);
+    if (it != domains.end() && !it->second.empty()) {
       return name;
     }
   }
@@ -106,7 +108,10 @@ std::string RaplMonitor::snapshot_domain(const EnergySnapshot &start,
 uint8_t RaplMonitor::quality_flags(double thread_cpu_delta_us,
                                    double delta_busy_us, bool has_parent,
                                    int start_cpu_id, int end_cpu_id,
-                                   const std::string &domain) {
+                                   const std::string &domain,
+                                   int package_count, bool idle_calibrated,
+                                   bool overlap,
+                                   double process_cpu_delta_us) {
   uint8_t flags = QUALITY_OK;
   if (thread_cpu_delta_us < MIN_INTERVAL_US ||
       delta_busy_us < MIN_INTERVAL_US) {
@@ -121,7 +126,25 @@ uint8_t RaplMonitor::quality_flags(double thread_cpu_delta_us,
   if (domain != "core") {
     flags |= QUALITY_DOMAIN_FALLBACK;
   }
+  if (package_count > 1) {
+    flags |= QUALITY_MULTI_SOCKET;
+  }
+  if (!idle_calibrated) {
+    flags |= QUALITY_IDLE_NOT_CALIBRATED;
+  }
+  if (overlap) {
+    flags |= QUALITY_OVERLAP;
+  }
+  if (thread_cpu_delta_us > 0.0 &&
+      process_cpu_delta_us > 1.5 * thread_cpu_delta_us) {
+    flags |= QUALITY_MULTI_PROCESS;
+  }
   return flags;
+}
+
+uint8_t RaplMonitor::gpu_window_flags(double wall_time_us,
+                                     double gpu_window_us) {
+  return gpu_window_us > wall_time_us && wall_time_us > 0.0 ? 1 : 0;
 }
 
 double RaplMonitor::cpu_cycles(double cpu_time_us, double freq_mhz) {
@@ -133,12 +156,13 @@ double RaplMonitor::cpu_cycles(double cpu_time_us, double freq_mhz) {
 
 void IdleWindow::update(int64_t now_us, double energy_uj, double busy_us,
                         int64_t window_us, int cpu_count,
-                        double min_idle_fraction) {
+                        double min_idle_fraction, double process_cpu_us) {
   if (!this->initialized) {
     this->initialized = true;
     this->start_time_us = now_us;
     this->start_energy_uj = energy_uj;
     this->start_busy_us = busy_us;
+    this->start_process_cpu_us = process_cpu_us;
     return;
   }
 
@@ -148,11 +172,12 @@ void IdleWindow::update(int64_t now_us, double energy_uj, double busy_us,
 
   const int64_t wall_us = now_us - this->start_time_us;
   const double delta_energy_uj = energy_uj - this->start_energy_uj;
-  const double delta_busy_us = busy_us - this->start_busy_us;
-  const double idle_capacity_us =
-      static_cast<double>(wall_us) * std::max(1, cpu_count);
+  const double delta_process_cpu_us = process_cpu_us - this->start_process_cpu_us;
+  (void)busy_us;
+  (void)cpu_count;
+  (void)min_idle_fraction;
   if (delta_energy_uj > 0.0 &&
-      delta_busy_us <= min_idle_fraction * idle_capacity_us) {
+      delta_process_cpu_us <= 0.20 * static_cast<double>(wall_us)) {
     this->rate_uj_per_us =
         delta_energy_uj / static_cast<double>(wall_us);
   }
@@ -160,10 +185,12 @@ void IdleWindow::update(int64_t now_us, double energy_uj, double busy_us,
   this->start_time_us = now_us;
   this->start_energy_uj = energy_uj;
   this->start_busy_us = busy_us;
+  this->start_process_cpu_us = process_cpu_us;
 }
 
-std::map<std::string, std::string> RaplMonitor::discover_domains() {
-  std::map<std::string, std::string> domains;
+std::map<std::string, std::vector<std::string>>
+RaplMonitor::discover_domains() {
+  std::map<std::string, std::vector<std::string>> domains;
   std::error_code error;
 
   if (!fs::is_directory(this->rapl_root_, error) || error) {
@@ -180,57 +207,72 @@ std::map<std::string, std::string> RaplMonitor::discover_domains() {
   }
   std::sort(entries.begin(), entries.end());
 
+  std::vector<std::pair<std::string, std::string>> packages;
   for (const auto &domain_path : entries) {
+    const std::string name_path = domain_path + "/name";
+    if (!fs::exists(name_path, error) || error) {
+      error.clear();
+      continue;
+    }
+    std::string domain_name = SysfsReader::read_string(name_path);
+    std::transform(domain_name.begin(), domain_name.end(), domain_name.begin(),
+                   [](unsigned char c) { return std::tolower(c); });
+    if (domain_name.find("package") != std::string::npos) {
+      packages.emplace_back(fs::path(domain_path).filename().string(),
+                            domain_path);
+    }
+  }
+
+  auto add = [this, &domains, &error](const std::string &key,
+                                      const std::string &domain_path) {
     const std::string name_path = domain_path + "/name";
     const std::string energy_path = domain_path + "/energy_uj";
     if (!fs::exists(name_path, error) || error ||
         !fs::exists(energy_path, error) || error) {
       error.clear();
-      continue;
+      return;
     }
-
-    std::string domain_name = SysfsReader::read_string(name_path);
-    std::transform(domain_name.begin(), domain_name.end(), domain_name.begin(),
-                   [](unsigned char c) { return std::tolower(c); });
-
-    std::string key;
-    if (domain_name.find("package") != std::string::npos) {
-      key = "package";
-    } else if (domain_name == "core") {
-      key = "core";
-    } else if (domain_name == "uncore") {
-      key = "uncore";
-    } else {
-      continue;
-    }
-
-    if (domains.find(key) != domains.end()) {
-      continue;
-    }
-
     double max_uj = 0.0;
     const std::string max_path = domain_path + "/max_energy_range_uj";
-    if (fs::exists(max_path)) {
+    if (fs::exists(max_path, error) && !error) {
       max_uj = SysfsReader::read_double(max_path);
     }
-
+    error.clear();
     const int fd = open(energy_path.c_str(), O_RDONLY);
     if (fd < 0) {
-      continue;
+      return;
     }
-
     auto counter = std::make_unique<DomainCounter>();
     counter->fd = fd;
     counter->max_uj = max_uj;
-    domains[key] = domain_path;
-    this->counters_[key] = std::move(counter);
+    domains[key].push_back(domain_path);
+    this->counters_[key].push_back(std::move(counter));
+  };
+
+  for (const auto &[package_entry, package_path] : packages) {
+    add("package", package_path);
+    for (const auto &entry : entries) {
+      const std::string base = fs::path(entry).filename().string();
+      if (base.rfind(package_entry + ":", 0) != 0) {
+        continue;
+      }
+      const std::string name_path = entry + "/name";
+      if (!fs::exists(name_path, error) || error) {
+        error.clear();
+        continue;
+      }
+      std::string sub_name = SysfsReader::read_string(name_path);
+      std::transform(sub_name.begin(), sub_name.end(), sub_name.begin(),
+                     [](unsigned char c) { return std::tolower(c); });
+      if (sub_name == "core") {
+        add("core", entry);
+      } else if (sub_name == "uncore") {
+        add("uncore", entry);
+      }
+    }
   }
 
   return domains;
-}
-
-int RaplMonitor::open_stat_file() const {
-  return open("/proc/stat", O_RDONLY);
 }
 
 double DomainCounter::read(int descriptor) {
@@ -246,7 +288,7 @@ double DomainCounter::read(int descriptor) {
 
   char *end = nullptr;
   const double current = std::strtod(buffer, &end);
-  if (end == buffer || current <= 0.0) {
+  if (end == buffer || current < 0.0) {
     return -1.0;
   }
 
@@ -264,6 +306,28 @@ double DomainCounter::read(int descriptor) {
   return this->accumulated_uj;
 }
 
+int RaplMonitor::open_stat_file() const { return open("/proc/stat", O_RDONLY); }
+
+double RaplMonitor::read_domain_uj_locked(const std::string &domain) {
+  auto it = this->counters_.find(domain);
+  if (it == this->counters_.end() || it->second.empty()) {
+    return -1.0;
+  }
+  double total = 0.0;
+  bool any = false;
+  for (const auto &counter : it->second) {
+    if (!counter) {
+      continue;
+    }
+    const double value = counter->read(counter->fd);
+    if (value >= 0.0) {
+      total += value;
+      any = true;
+    }
+  }
+  return any ? total : -1.0;
+}
+
 double RaplMonitor::read_energy_uj() {
   std::lock_guard<std::mutex> lock(this->rapl_mutex_);
   return this->read_domain_uj_locked("package");
@@ -279,12 +343,9 @@ double RaplMonitor::read_selected_energy_uj() {
   return this->read_domain_uj_locked(this->selected_domain_);
 }
 
-double RaplMonitor::read_domain_uj_locked(const std::string &domain) {
-  auto it = this->counters_.find(domain);
-  if (it == this->counters_.end() || !it->second) {
-    return -1.0;
-  }
-  return it->second->read(it->second->fd);
+double RaplMonitor::idle_rate_uj_per_us() const {
+  std::lock_guard<std::mutex> lock(this->rapl_mutex_);
+  return this->idle_window_.rate_uj_per_us;
 }
 
 double RaplMonitor::read_system_busy_us_locked() {
@@ -311,6 +372,17 @@ double RaplMonitor::read_system_busy_us_locked() {
   return this->parse_proc_stat_busy_us(line, clk_tck);
 }
 
+namespace {
+double read_process_cpu_us_now() {
+  struct timespec ts;
+  if (clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &ts) == 0) {
+    return static_cast<double>(ts.tv_sec) * 1e6 +
+           static_cast<double>(ts.tv_nsec) / 1e3;
+  }
+  return 0.0;
+}
+} // namespace
+
 EnergySnapshot RaplMonitor::read_snapshot() {
   std::lock_guard<std::mutex> lock(this->rapl_mutex_);
 
@@ -332,11 +404,16 @@ EnergySnapshot RaplMonitor::read_snapshot() {
   snapshot.time_us = now_us;
   snapshot.valid = energy_uj >= 0.0;
   snapshot.domain = this->selected_domain_;
+  snapshot.package_count =
+      static_cast<int>(this->domain_paths_["package"].size());
+  snapshot.package_valid = snapshot.package_count > 0 && package_uj >= 0.0;
+  snapshot.process_cpu_us = read_process_cpu_us_now();
 
   if (snapshot.valid) {
-    this->idle_window_.update(now_us, snapshot.energy_uj, snapshot.busy_us,
-                              RATE_WINDOW_US, this->cpu_count_,
-                              this->idle_window_.min_idle_fraction);
+    this->idle_window_.update(
+        now_us, snapshot.energy_uj, snapshot.busy_us, RATE_WINDOW_US,
+        this->cpu_count_, this->idle_window_.min_idle_fraction,
+        snapshot.process_cpu_us);
     this->rate_window_.update(now_us, snapshot.energy_uj, snapshot.busy_us,
                               RATE_WINDOW_US,
                               this->idle_window_.rate_uj_per_us);

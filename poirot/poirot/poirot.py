@@ -118,6 +118,7 @@ class Poirot:
 
         # Thread contexts
         self._thread_contexts: Dict[int, List[ThreadProfilingContext]] = {}
+        self._open_windows: set[int] = set()
         self._contexts_lock = threading.Lock()
 
         # Utility instances
@@ -274,6 +275,7 @@ class Poirot:
             if thread_id not in self._thread_contexts:
                 self._thread_contexts[thread_id] = []
             self._thread_contexts[thread_id].append(ctx)
+            self._open_windows.add(thread_id)
 
     def stop_profiling(self) -> None:
         """Stop profiling the current function."""
@@ -325,9 +327,11 @@ class Poirot:
             if not stack:
                 return
             has_parent = len(stack) > 1
+            overlap = any(tid != thread_id for tid in self._open_windows)
             ctx = stack.pop()
             if not stack:
                 del self._thread_contexts[thread_id]
+                self._open_windows.discard(thread_id)
             thread_cpu_delta_us = float(end_cpu_time_us - ctx.start_cpu_time_us)
 
         child_cpu_delta_us = (
@@ -358,6 +362,11 @@ class Poirot:
             ctx.start_cpu_snapshot, end_cpu_snapshot
         )
         gpu_energy_delta_uj = end_gpu_energy_uj - ctx.start_gpu_energy_uj
+        gpu_window_us = (
+            int(self._gpu_monitor.last_interval_us)
+            if self._gpu_monitor.is_available()
+            else 0
+        )
 
         # CPU energy was attributed after the context pop, using the combined
         # thread + child CPU basis when include_children is enabled.
@@ -424,6 +433,10 @@ class Poirot:
             ctx.start_cpu_context.cpu_id,
             end_cpu_context.cpu_id,
             cpu_energy_domain,
+            end_cpu_snapshot.package_count,
+            self._rapl_monitor.idle_rate_uj_per_us > 0.0,
+            overlap,
+            process_cpu_delta_us,
         )
         call.data.cpu_energy_domain = cpu_energy_domain
 
@@ -443,6 +456,10 @@ class Poirot:
         )
         call.data.gpu_mem_kb = end_gpu_mem_kb - ctx.start_gpu_mem_kb
         call.data.gpu_energy_uj = gpu_energy_delta_uj
+        call.data.gpu_window_us = gpu_window_us
+        call.data.energy_quality_flags_high = self._rapl_monitor.gpu_window_flags(
+            wall_time_delta_us, gpu_window_us
+        )
 
         call.data.total_energy_uj = total_energy_uj
 

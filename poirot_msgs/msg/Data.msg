@@ -26,10 +26,16 @@ uint8 QUALITY_NESTED=2
 uint8 QUALITY_FREQ_CHANGED=4
 uint8 QUALITY_DOMAIN_FALLBACK=8
 uint8 QUALITY_MULTI_PROCESS=16
+uint8 QUALITY_MULTI_SOCKET=32
+uint8 QUALITY_IDLE_NOT_CALIBRATED=64
+uint8 QUALITY_OVERLAP=128
+uint8 QUALITY_GPU_WINDOW=1
 
 int32 cpu_id                          # CPU the thread ran on at the call boundary
 float64 cpu_freq_mhz                  # Effective CPU frequency during the call
 float64 cpu_cycles                    # Approximate CPU cycles for the call
 float64 cpu_energy_exclusive_uj       # CPU energy excluding nested child calls
 uint8 energy_quality_flags            # Bitmask of attribution quality caveats
+uint8 energy_quality_flags_high       # High-byte quality caveats
 string cpu_energy_domain              # RAPL domain used for attribution
+int64 gpu_window_us                   # Interval covered by the GPU energy read

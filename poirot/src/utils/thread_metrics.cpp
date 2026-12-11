@@ -102,6 +102,17 @@ double ThreadMetrics::read_cpu_freq_mhz(int cpu_id) const {
     return 0.0;
   }
 
+  const auto now = std::chrono::steady_clock::now();
+  {
+    std::lock_guard<std::mutex> lock(this->freq_mutex_);
+    auto it = this->freq_cache_.find(cpu_id);
+    if (it != this->freq_cache_.end() &&
+        now - it->second.second < std::chrono::milliseconds(100)) {
+      ++this->freq_cache_hits_;
+      return it->second.first;
+    }
+  }
+
   const std::string freq_path =
       "/sys/devices/system/cpu/cpu" + std::to_string(cpu_id) +
       "/cpufreq/scaling_cur_freq";
@@ -111,6 +122,8 @@ double ThreadMetrics::read_cpu_freq_mhz(int cpu_id) const {
     if (std::getline(freq_file, text)) {
       const double mhz = this->parse_scaling_freq_khz(text);
       if (mhz > 0.0) {
+        std::lock_guard<std::mutex> lock(this->freq_mutex_);
+        this->freq_cache_[cpu_id] = {mhz, now};
         return mhz;
       }
     }
@@ -118,6 +131,8 @@ double ThreadMetrics::read_cpu_freq_mhz(int cpu_id) const {
 
   std::ifstream cpuinfo("/proc/cpuinfo");
   if (!cpuinfo.is_open()) {
+    std::lock_guard<std::mutex> lock(this->freq_mutex_);
+    this->freq_cache_[cpu_id] = {0.0, now};
     return 0.0;
   }
 
@@ -137,15 +152,29 @@ double ThreadMetrics::read_cpu_freq_mhz(int cpu_id) const {
       const size_t colon = line.find(':');
       if (colon != std::string::npos) {
         try {
-          return std::stod(line.substr(colon + 1));
+          const double mhz = std::stod(line.substr(colon + 1));
+          std::lock_guard<std::mutex> lock(this->freq_mutex_);
+          this->freq_cache_[cpu_id] = {mhz, now};
+          return mhz;
         } catch (const std::exception &) {
+          std::lock_guard<std::mutex> lock(this->freq_mutex_);
+          this->freq_cache_[cpu_id] = {0.0, now};
           return 0.0;
         }
       }
     }
   }
 
+  {
+    std::lock_guard<std::mutex> lock(this->freq_mutex_);
+    this->freq_cache_[cpu_id] = {0.0, now};
+  }
   return 0.0;
+}
+
+uint64_t ThreadMetrics::frequency_cache_hits() const {
+  std::lock_guard<std::mutex> lock(this->freq_mutex_);
+  return this->freq_cache_hits_;
 }
 
 CpuContext ThreadMetrics::read_cpu_context() const {

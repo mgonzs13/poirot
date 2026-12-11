@@ -290,6 +290,7 @@ void Poirot::start_profiling(const std::string &function_name,
     auto thread_id = std::this_thread::get_id();
     ctx.thread_id = thread_id;
     this->thread_contexts_[thread_id].push_back(std::move(ctx));
+    this->open_windows_.insert(thread_id);
   }
 }
 
@@ -358,6 +359,7 @@ void Poirot::stop_profiling() {
   ThreadProfilingContext ctx;
   double thread_cpu_delta_us = 0.0;
   bool has_parent = false;
+  bool has_overlap = false;
   {
     std::lock_guard<std::mutex> lock(this->contexts_mutex_);
     auto thread_id = std::this_thread::get_id();
@@ -366,10 +368,18 @@ void Poirot::stop_profiling() {
       return;
     }
     has_parent = stack.size() > 1;
+    has_overlap = false;
+    for (const auto &other : this->open_windows_) {
+      if (other != thread_id) {
+        has_overlap = true;
+        break;
+      }
+    }
     ctx = std::move(stack.back());
     stack.pop_back();
     if (stack.empty()) {
       this->thread_contexts_.erase(thread_id);
+      this->open_windows_.erase(thread_id);
     }
     thread_cpu_delta_us =
         static_cast<double>(end_cpu_time_us - ctx.start_cpu_time_us);
@@ -406,6 +416,10 @@ void Poirot::stop_profiling() {
       utils::RaplMonitor::package_energy_delta_uj(ctx.start_cpu_snapshot,
                                                   end_cpu_snapshot);
   double gpu_energy_delta_uj = end_gpu_energy_uj - ctx.start_gpu_energy_uj;
+  const int64_t gpu_window_us =
+      this->gpu_monitor_.is_available()
+          ? static_cast<int64_t>(this->gpu_monitor_.last_interval_us())
+          : 0;
 
   // CPU energy was attributed after the context pop, using the combined
   // thread + child CPU basis when include_children is enabled.
@@ -465,7 +479,10 @@ void Poirot::stop_profiling() {
   call.data.cpu_energy_exclusive_uj = cpu_energy_exclusive_uj;
   call.data.energy_quality_flags = utils::RaplMonitor::quality_flags(
       combined_cpu_delta_us, delta_busy_us, has_parent,
-      ctx.start_cpu_context.cpu_id, end_cpu_context.cpu_id, cpu_energy_domain);
+      ctx.start_cpu_context.cpu_id, end_cpu_context.cpu_id, cpu_energy_domain,
+      end_cpu_snapshot.package_count,
+      this->rapl_monitor_.idle_rate_uj_per_us() > 0.0, has_overlap,
+      process_cpu_delta_us);
   call.data.cpu_energy_domain = cpu_energy_domain;
 
   // GPU data: utilization is the time-averaged attributed share over the
@@ -478,6 +495,9 @@ void Poirot::stop_profiling() {
           : 0.0;
   call.data.gpu_mem_kb = end_gpu_mem_kb - ctx.start_gpu_mem_kb;
   call.data.gpu_energy_uj = gpu_energy_delta_uj;
+  call.data.gpu_window_us = gpu_window_us;
+  call.data.energy_quality_flags_high = utils::RaplMonitor::gpu_window_flags(
+      wall_time_delta_us, static_cast<double>(gpu_window_us));
 
   call.data.total_energy_uj = total_energy_uj;
 

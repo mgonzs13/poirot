@@ -15,6 +15,8 @@
 from poirot.utils.rapl_monitor import (
     QUALITY_DOMAIN_FALLBACK,
     QUALITY_FREQ_CHANGED,
+    QUALITY_IDLE_NOT_CALIBRATED,
+    QUALITY_OVERLAP,
     QUALITY_NESTED,
     QUALITY_SHORT_INTERVAL,
     RaplMonitor,
@@ -64,3 +66,30 @@ def test_data_message_has_energy_context_fields():
         "energy_quality_flags",
         "cpu_energy_domain",
     } <= fields
+
+
+def test_idle_not_calibrated_flag():
+    flags = RaplMonitor.quality_flags(
+        50000.0, 50000.0, False, 3, 3, "core", 1, False
+    )
+    assert flags & QUALITY_IDLE_NOT_CALIBRATED
+
+
+def test_overlap_flag():
+    flags = RaplMonitor.quality_flags(
+        50000.0, 50000.0, False, 3, 3, "core", 1, True, True
+    )
+    assert flags & QUALITY_OVERLAP
+
+
+def test_multi_process_flag():
+    flags = RaplMonitor.quality_flags(
+        50000.0, 50000.0, False, 3, 3, "core", 1, True, False, 100000.0
+    )
+    assert flags & 16
+
+
+def test_gpu_window_flag():
+    assert RaplMonitor.gpu_window_flags(1000.0, 2000.0) == 1
+    assert RaplMonitor.gpu_window_flags(2000.0, 1000.0) == 0
+    assert RaplMonitor.gpu_window_flags(0.0, 1000.0) == 0

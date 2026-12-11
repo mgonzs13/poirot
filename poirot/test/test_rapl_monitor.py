@@ -82,8 +82,8 @@ def test_idle_window_learns_only_from_idle_windows():
     window.update(0, 1000.0, 1000.0, RATE_WINDOW_US, 8)
     window.update(250_000, 1250.0, 3000.0, RATE_WINDOW_US, 8)
     assert window.rate_uj_per_us == pytest.approx(0.001)
-    # Busy window must not overwrite the idle rate.
-    window.update(500_000, 3000.0, 2_000_000.0, RATE_WINDOW_US, 8)
+    # A busy process window must not overwrite the idle rate.
+    window.update(500_000, 3000.0, 2_000_000.0, RATE_WINDOW_US, 8, 100_000.0)
     assert window.rate_uj_per_us == pytest.approx(0.001)
 
 
@@ -175,3 +175,48 @@ def test_online_cpu_count_falls_back_to_cpu_count(monkeypatch):
 
 def test_online_cpu_count_is_positive():
     assert RaplMonitor.online_cpu_count() > 0
+
+
+def _fake_multi_package_rapl(root: Path) -> None:
+    for package in (0, 1):
+        package_dir = root / f"intel-rapl:{package}"
+        package_dir.mkdir()
+        _write(package_dir / "name", f"package-{package}\n")
+        _write(package_dir / "energy_uj", "1000\n")
+        _write(package_dir / "max_energy_range_uj", "1000000000\n")
+        for sub_index, sub_name in ((0, "core"), (1, "uncore")):
+            sub_dir = root / f"intel-rapl:{package}:{sub_index}"
+            sub_dir.mkdir()
+            _write(sub_dir / "name", sub_name + "\n")
+            _write(sub_dir / "energy_uj", "1000\n")
+            _write(sub_dir / "max_energy_range_uj", "1000000000\n")
+
+
+def test_sums_multiple_packages(tmp_path):
+    _fake_multi_package_rapl(tmp_path)
+    monitor = RaplMonitor(str(tmp_path))
+    snapshot = monitor.read_snapshot()
+    assert snapshot.package_count == 2
+    assert snapshot.package_valid is True
+
+    (tmp_path / "intel-rapl:0" / "energy_uj").write_text("1200\n")
+    (tmp_path / "intel-rapl:1" / "energy_uj").write_text("1300\n")
+    (tmp_path / "intel-rapl:0:0" / "energy_uj").write_text("1100\n")
+    (tmp_path / "intel-rapl:1:0" / "energy_uj").write_text("1200\n")
+
+    assert monitor.read_energy_uj() == pytest.approx(500.0)
+    assert monitor.read_selected_energy_uj() == pytest.approx(300.0)
+
+
+def test_idle_window_learns_with_high_system_busy_low_process():
+    window = IdleWindow()
+    window.update(0, 1000.0, 1000.0, RATE_WINDOW_US, 8, 0.0)
+    window.update(250_000, 1250.0, 2_000_000.0, RATE_WINDOW_US, 8, 10_000.0)
+    assert window.rate_uj_per_us == pytest.approx(0.001)
+
+
+def test_idle_window_ignores_high_process_cpu():
+    window = IdleWindow()
+    window.update(0, 1000.0, 1000.0, RATE_WINDOW_US, 8, 0.0)
+    window.update(250_000, 1250.0, 2_000_000.0, RATE_WINDOW_US, 8, 100_000.0)
+    assert window.rate_uj_per_us == 0.0
