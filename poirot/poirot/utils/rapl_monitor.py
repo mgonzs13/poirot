@@ -36,7 +36,7 @@ QUALITY_MULTI_SOCKET = 32
 QUALITY_IDLE_NOT_CALIBRATED = 64
 QUALITY_OVERLAP = 128
 MIN_ENERGY_DELTA_UJ = 100.0
-BUSY_CACHE_US = 10_000
+BUSY_CACHE_US = 20_000
 PACKAGE_CACHE_US = 100_000
 TOPOLOGY_CACHE_US = 5_000_000
 
@@ -739,11 +739,23 @@ class RaplMonitor:
             cpu_id = self._read_cpu_id()
             socket_id, core_type, smt_enabled = self._topology(cpu_id)
             now_us = time.monotonic_ns() // 1_000
-            energy_uj = self._read_domain_uj_locked(self._selected_domain)
             socket_energy_uj = self._read_domain_for_socket_uj_locked(
                 self._selected_domain, socket_id
             )
-            package_uj = self._read_domain_uj_locked("package")
+            package_paths = self._domain_paths.get("package", [])
+            single_package = len(package_paths) == 1
+            if single_package and socket_energy_uj >= 0.0:
+                energy_uj = socket_energy_uj
+            else:
+                energy_uj = self._read_domain_uj_locked(self._selected_domain)
+            if (
+                single_package
+                and self._selected_domain == "package"
+                and socket_energy_uj >= 0.0
+            ):
+                package_uj = socket_energy_uj
+            else:
+                package_uj = self._read_domain_uj_locked("package")
             if package_uj < 0.0:
                 package_uj = energy_uj
 

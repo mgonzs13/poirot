@@ -526,21 +526,6 @@ double read_process_cpu_us_now() {
 EnergySnapshot RaplMonitor::read_snapshot() {
   std::lock_guard<std::mutex> lock(this->rapl_mutex_);
 
-  const double energy_uj =
-      this->read_domain_uj_locked(this->selected_domain_);
-  const int64_t package_now_us =
-      std::chrono::duration_cast<std::chrono::microseconds>(
-          std::chrono::steady_clock::now().time_since_epoch())
-          .count();
-  double package_uj = this->read_domain_uj_locked("package");
-  if (package_uj < 0.0) {
-    package_uj = energy_uj;
-  }
-  const int64_t now_us =
-      std::chrono::duration_cast<std::chrono::microseconds>(
-          std::chrono::steady_clock::now().time_since_epoch())
-          .count();
-
   const int cpu_id = sched_getcpu();
   const auto topology = this->topology_for_cpu(cpu_id);
   const int socket_id = std::get<0>(topology);
@@ -548,6 +533,27 @@ EnergySnapshot RaplMonitor::read_snapshot() {
   const bool smt_enabled = std::get<2>(topology);
   const double socket_energy_uj = this->read_domain_for_socket_uj_locked(
       this->selected_domain_, socket_id);
+  const bool single_package = this->domain_paths_["package"].size() == 1;
+  const double energy_uj =
+      single_package && socket_energy_uj >= 0.0
+          ? socket_energy_uj
+          : this->read_domain_uj_locked(this->selected_domain_);
+  const int64_t package_now_us =
+      std::chrono::duration_cast<std::chrono::microseconds>(
+          std::chrono::steady_clock::now().time_since_epoch())
+          .count();
+  double package_uj =
+      single_package && this->selected_domain_ == "package" &&
+              socket_energy_uj >= 0.0
+          ? socket_energy_uj
+          : this->read_domain_uj_locked("package");
+  if (package_uj < 0.0) {
+    package_uj = energy_uj;
+  }
+  const int64_t now_us =
+      std::chrono::duration_cast<std::chrono::microseconds>(
+          std::chrono::steady_clock::now().time_since_epoch())
+          .count();
 
   EnergySnapshot snapshot;
   snapshot.energy_uj = std::max(0.0, energy_uj);

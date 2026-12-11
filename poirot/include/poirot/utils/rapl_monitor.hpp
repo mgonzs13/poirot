@@ -188,7 +188,7 @@ static constexpr uint8_t QUALITY_MULTI_SOCKET = 32;
 static constexpr uint8_t QUALITY_IDLE_NOT_CALIBRATED = 64;
 static constexpr uint8_t QUALITY_OVERLAP = 128;
 static constexpr double MIN_ENERGY_DELTA_UJ = 100.0;
-static constexpr int64_t BUSY_CACHE_US = 10000;
+static constexpr int64_t BUSY_CACHE_US = 20000;
 static constexpr int64_t PACKAGE_CACHE_US = 100000;
 
 /**
