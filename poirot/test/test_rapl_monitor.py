@@ -12,12 +12,15 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import os
 from pathlib import Path
 
 import pytest
 
 from poirot.utils.rapl_monitor import (
     RATE_WINDOW_US,
+    DomainCounter,
+    EnergySnapshot,
     IdleWindow,
     RaplMonitor,
 )
@@ -82,3 +85,93 @@ def test_idle_window_learns_only_from_idle_windows():
     # Busy window must not overwrite the idle rate.
     window.update(500_000, 3000.0, 2_000_000.0, RATE_WINDOW_US, 8)
     assert window.rate_uj_per_us == pytest.approx(0.001)
+
+
+def test_read_energy_uj_is_package_and_selected_is_core(tmp_path):
+    _fake_rapl(tmp_path, ["package-0", "core"])
+    monitor = RaplMonitor(str(tmp_path))
+    monitor.read_snapshot()
+    (tmp_path / "intel-rapl:0" / "energy_uj").write_text("1200\n")
+    (tmp_path / "intel-rapl:0:1" / "energy_uj").write_text("1100\n")
+    assert monitor.read_energy_uj() == pytest.approx(200.0)
+    assert monitor.read_selected_energy_uj() == pytest.approx(100.0)
+
+
+def test_package_energy_delta_uses_package_fields():
+    start = EnergySnapshot(
+        energy_uj=0.0, package_energy_uj=0.0, busy_us=0.0, time_us=0,
+        valid=True, domain="core",
+    )
+    end = EnergySnapshot(
+        energy_uj=100.0, package_energy_uj=250.0, busy_us=100000.0,
+        time_us=100000, valid=True, domain="core",
+    )
+    assert RaplMonitor.package_energy_delta_uj(start, end) == 250.0
+
+
+def test_domain_counter_wraps_around(tmp_path):
+    path = tmp_path / "counter"
+    path.write_text("900\n")
+    fd = os.open(path, os.O_RDONLY)
+    counter = DomainCounter(fd=fd, max_uj=1000.0)
+    try:
+        assert counter.read(fd) == 0.0
+        with open(path, "r+") as handle:
+            handle.seek(0)
+            handle.truncate()
+            handle.write("100\n")
+        assert counter.read(fd) == 200.0
+    finally:
+        os.close(fd)
+
+
+def test_permission_error_during_discovery_is_invalid(tmp_path, monkeypatch):
+    def boom(_path):
+        raise PermissionError("denied")
+
+    monkeypatch.setattr(os, "listdir", boom)
+    monitor = RaplMonitor(str(tmp_path))
+    assert monitor.read_snapshot().valid is False
+
+
+def test_calculate_call_energy_subtracts_idle_rate(tmp_path):
+    monitor = RaplMonitor(str(tmp_path))
+    monitor._idle_window.rate_uj_per_us = 0.005
+    start = EnergySnapshot(
+        energy_uj=0.0, package_energy_uj=0.0, busy_us=0.0, time_us=0,
+        valid=True, domain="core",
+    )
+    end = EnergySnapshot(
+        energy_uj=1000.0, package_energy_uj=1000.0, busy_us=100000.0,
+        time_us=100000, valid=True, domain="core",
+    )
+    assert monitor.calculate_call_energy_uj(start, end, 50000.0) == pytest.approx(
+        250.0
+    )
+
+
+def test_mean_frequency_mhz():
+    assert RaplMonitor.mean_freq_mhz(3000.0, 0.0) == 3000.0
+    assert RaplMonitor.mean_freq_mhz(2000.0, 4000.0) == 3000.0
+    assert RaplMonitor.mean_freq_mhz(0.0, 0.0) == 0.0
+
+
+def test_snapshot_domain_requires_a_valid_snapshot():
+    invalid = EnergySnapshot(valid=False, domain="core")
+    valid = EnergySnapshot(valid=True, domain="core")
+    assert RaplMonitor.snapshot_domain(invalid, valid) == "core"
+    assert RaplMonitor.snapshot_domain(valid, invalid) == "core"
+    assert RaplMonitor.snapshot_domain(invalid, invalid) == ""
+
+
+def test_online_cpu_count_falls_back_to_cpu_count(monkeypatch):
+    def boom(_name):
+        raise ValueError("unsupported")
+
+    monkeypatch.setattr(os, "sysconf", boom)
+    monkeypatch.setattr(os, "cpu_count", lambda: 8)
+    assert RaplMonitor.online_cpu_count() == 8
+
+
+def test_online_cpu_count_is_positive():
+    assert RaplMonitor.online_cpu_count() > 0

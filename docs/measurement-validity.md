@@ -1,0 +1,60 @@
+# Measurement Validity
+
+POIROT reports per-call wall time, CPU time, memory, I/O, GPU, energy, and CO2. The numbers are only comparable when the measurement context is comparable. This page records what each metric means and when it should not be used.
+
+## CPU time is scheduled time, not wall time
+
+`cpu_time_us` is the thread (plus reaped child) CPU time from the operating system clock. It counts only intervals in which the thread was executing. Time spent descheduled, waiting for a core, or runnable but not running does not count.
+
+CPU seconds are also frequency-dependent: the same instruction stream takes fewer seconds at a higher clock. On a host with a scaling governor, two runs of the same code can show different CPU times because the core was at a different frequency. Use `cpu_freq_mhz` and `cpu_cycles` to see the operating point, and fix the governor/frequency before comparing implementations.
+
+## RAPL domains: core is preferred over package
+
+POIROT reads the Linux `powercap` counters. The selected domain is reported in `cpu_energy_domain`:
+
+- `core` is the sum of the CPU cores. It excludes uncore and most package-level static power, so it is the better numerator for per-callback CPU energy.
+- `package` includes the cores, uncore, and package overhead. It is reported in `cpu_total_energy_uj` for aggregate accounting but is a poor per-call numerator when the callback has low duty cycle.
+
+When the `core` domain is absent, POIROT falls back to `package` and sets `QUALITY_DOMAIN_FALLBACK`. Treat that as a warning, not a validation.
+
+## Idle-subtracted dynamic energy
+
+RAPL package/core counters include static and leakage power. POIROT learns an idle energy rate from mostly idle windows and subtracts it before attributing a call:
+
+```text
+dynamic_energy = max(0, measured_delta - idle_rate * delta_wall_time)
+```
+
+The remaining dynamic energy is allocated by the call's share of system busy time. This is a first-order model. It assumes that a busy CPU-microsecond costs the same on every active core and that the idle rate is stable over the run. It is not a substitute for an external power meter, and it does not make overlapping calls separable.
+
+For short calls, the 250 ms fallback rate is also idle-subtracted. A call below the RAPL counter resolution is still a window-level estimate, not a per-call measurement.
+
+## Energy quality flags
+
+`energy_quality_flags` is a bitmask:
+
+| Flag                      | Value | Meaning                                                                                                                |
+| ------------------------- | ----: | ---------------------------------------------------------------------------------------------------------------------- |
+| `QUALITY_OK`              |     0 | No caveat recorded.                                                                                                    |
+| `QUALITY_SHORT_INTERVAL`  |     1 | The call or busy-time interval is below 20 ms; the fallback rate was used or the delta is near the counter resolution. |
+| `QUALITY_NESTED`          |     2 | The call is nested inside another profiled call. Use `cpu_energy_exclusive_uj` for leaf-only accounting.               |
+| `QUALITY_FREQ_CHANGED`    |     4 | The thread migrated between CPUs or the frequency could not be read; `cpu_freq_mhz` and `cpu_cycles` are approximate.  |
+| `QUALITY_DOMAIN_FALLBACK` |     8 | The `core` domain was unavailable and `package` was used.                                                              |
+| `QUALITY_MULTI_PROCESS`   |    16 | Reserved for cgroup-aware multi-process accounting.                                                                    |
+
+`cpu_energy_exclusive_uj` excludes direct child calls. For nested regions, aggregate the leaves or use the exclusive value, not the parent total.
+
+## When per-call energy is not valid
+
+- **External CPU load.** Other processes change the package energy and the busy-time denominator. Do not compare per-call energy across runs with different background load.
+- **Overlapping concurrent calls.** Two calls that run at the same time cannot be separated by a package-wide counter. The paper's concurrent ranking result is not resolved for this reason.
+- **Calls below the counter resolution.** Use the window-level fallback and treat the value as an estimate.
+- **Frequency or governor changes mid-run.** The CPU-time and energy bases change; fix the frequency or discard the run.
+
+## How to compare two implementations
+
+1. Fix the governor and frequency (`userspace` or `performance` with a fixed set speed) and record `scaling_cur_freq`.
+2. Isolate the measured core (`cpuset`/`isolcpus`) and close background work.
+3. Run baseline and profiled versions in alternating order, with the same workload, duration, and repetitions.
+4. Report `cpu_freq_mhz`, `cpu_cycles`, and `cpu_energy_domain` with the result. Prefer cycles over CPU seconds when the frequency is not fixed.
+5. Keep the paired confidence interval and the quality flags; do not quote an absolute cost from one host as portable.

@@ -86,3 +86,22 @@ def test_cpu_context_is_safe_when_sysfs_is_unavailable():
     assert isinstance(context, CpuContext)
     assert context.cpu_id >= -1
     assert context.freq_mhz >= 0.0
+
+
+def test_frequency_cache_avoids_repeated_open(monkeypatch):
+    import io
+
+    metrics = ThreadMetrics()
+    calls = {"count": 0}
+    real_open = open
+
+    def fake_open(path, *args, **kwargs):
+        if str(path).endswith("scaling_cur_freq"):
+            calls["count"] += 1
+            return io.StringIO("3000000\n")
+        return real_open(path, *args, **kwargs)
+
+    monkeypatch.setattr("builtins.open", fake_open)
+    assert metrics.read_cpu_freq_mhz(3) == 3000.0
+    assert metrics.read_cpu_freq_mhz(3) == 3000.0
+    assert calls["count"] == 1

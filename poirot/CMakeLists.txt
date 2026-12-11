@@ -84,6 +84,8 @@ if(BUILD_TESTING)
   ament_add_pytest_test(test_child_profiling_py test/test_child_profiling.py)
   ament_add_pytest_test(test_thread_metrics_py test/test_thread_metrics.py)
   ament_add_pytest_test(test_gpu_monitor_py test/test_gpu_monitor.py)
+  ament_add_pytest_test(test_rapl_monitor_py test/test_rapl_monitor.py)
+  ament_add_pytest_test(test_energy_quality_py test/test_energy_quality.py)
 endif()
 
 ament_package()

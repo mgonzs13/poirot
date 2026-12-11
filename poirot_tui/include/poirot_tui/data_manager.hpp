@@ -41,13 +41,13 @@ struct DataPoint {
   int64_t io_read_bytes;
   int64_t io_write_bytes;
   int64_t ctx_switches;
-  double cpu_energy_uj;
-  double cpu_energy_exclusive_uj;
-  double cpu_freq_mhz;
-  uint8_t energy_quality_flags;
-  double gpu_energy_uj;
-  double energy_uj;
-  double co2_ug;
+  double cpu_energy_uj = 0.0;
+  double cpu_energy_exclusive_uj = 0.0;
+  double cpu_freq_mhz = 0.0;
+  uint8_t energy_quality_flags = 0;
+  double gpu_energy_uj = 0.0;
+  double energy_uj = 0.0;
+  double co2_ug = 0.0;
 };
 
 /**
@@ -64,14 +64,14 @@ struct FunctionRow {
   int64_t io_read_bytes;
   int64_t io_write_bytes;
   int64_t ctx_switches;
-  double cpu_energy_uj;
-  double cpu_energy_exclusive_uj;
-  double cpu_freq_mhz;
-  uint8_t energy_quality_flags;
-  double gpu_energy_uj;
-  double energy_uj;
-  double co2_ug;
-  double last_update_time;
+  double cpu_energy_uj = 0.0;
+  double cpu_energy_exclusive_uj = 0.0;
+  double cpu_freq_mhz = 0.0;
+  uint8_t energy_quality_flags = 0;
+  double gpu_energy_uj = 0.0;
+  double energy_uj = 0.0;
+  double co2_ug = 0.0;
+  double last_update_time = 0.0;
 
   /// @brief Unique key for identifying this function
   std::string get_key() const {

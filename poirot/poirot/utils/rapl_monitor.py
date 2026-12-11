@@ -207,7 +207,7 @@ class RaplMonitor:
         self._idle_window = IdleWindow()
         self._idle_window.min_idle_fraction = idle_min_fraction
         self._idle_min_fraction = idle_min_fraction
-        self._cpu_count = os.cpu_count() or 1
+        self._cpu_count = self.online_cpu_count()
 
         # Cached descriptor for /proc/stat.
         self._stat_fd = -1
@@ -299,6 +299,43 @@ class RaplMonitor:
         )
 
     @staticmethod
+    def online_cpu_count() -> int:
+        """Return the number of online CPUs, falling back to os.cpu_count()."""
+        try:
+            count = int(os.sysconf("SC_NPROCESSORS_ONLN"))
+            if count > 0:
+                return count
+        except (AttributeError, ValueError, OSError):
+            pass
+        return os.cpu_count() or 1
+
+    @staticmethod
+    def snapshot_domain(
+        start: EnergySnapshot, end: EnergySnapshot
+    ) -> str:
+        """Return a domain name only when the corresponding snapshot is valid."""
+        if end.valid and end.domain:
+            return end.domain
+        if start.valid and start.domain:
+            return start.domain
+        return ""
+
+    @staticmethod
+    def mean_freq_mhz(start_freq_mhz: float, end_freq_mhz: float) -> float:
+        """Return the mean of the valid start/end frequency samples."""
+        valid = [freq for freq in (start_freq_mhz, end_freq_mhz) if freq > 0.0]
+        return sum(valid) / len(valid) if valid else 0.0
+
+    @staticmethod
+    def package_energy_delta_uj(
+        start: EnergySnapshot, end: EnergySnapshot
+    ) -> float:
+        """Return the raw package-domain delta for a call."""
+        if not start.valid or not end.valid:
+            return 0.0
+        return end.package_energy_uj - start.package_energy_uj
+
+    @staticmethod
     def quality_flags(
         thread_cpu_delta_us: float,
         delta_busy_us: float,
@@ -332,10 +369,14 @@ class RaplMonitor:
     def _discover_domains(self) -> dict[str, str]:
         """Discover package, core, and uncore domains and open their counters."""
         domains: dict[str, str] = {}
-        if not os.path.isdir(self._rapl_root):
+        try:
+            if not os.path.isdir(self._rapl_root):
+                return domains
+            entries = sorted(os.listdir(self._rapl_root))
+        except OSError:
             return domains
 
-        for entry in sorted(os.listdir(self._rapl_root)):
+        for entry in entries:
             domain_path = os.path.join(self._rapl_root, entry)
             name_path = os.path.join(domain_path, "name")
             energy_path = os.path.join(domain_path, "energy_uj")
@@ -380,19 +421,27 @@ class RaplMonitor:
 
     def read_energy_uj(self) -> float:
         """
-        Read accumulated CPU energy consumption in microjoules.
+        Read accumulated package energy in microjoules.
+
+        This keeps the historical package-domain contract used by the
+        experiment scripts and by ``cpu_total_energy_uj``.
 
         Returns:
-            Accumulated selected-domain energy in microjoules, or -1.0 when
-            RAPL is unavailable.
+            Accumulated package energy in microjoules, or -1.0 when RAPL is
+            unavailable.
         """
         with self._rapl_mutex:
-            return self._read_domain_uj_locked(self._selected_domain)
+            return self._read_domain_uj_locked("package")
 
     def read_package_energy_uj(self) -> float:
         """Read accumulated package-domain energy in microjoules."""
         with self._rapl_mutex:
             return self._read_domain_uj_locked("package")
+
+    def read_selected_energy_uj(self) -> float:
+        """Read accumulated selected-domain (core-preferred) energy."""
+        with self._rapl_mutex:
+            return self._read_domain_uj_locked(self._selected_domain)
 
     def _read_system_busy_us_locked(self) -> float:
         """Read system busy time from /proc/stat; caller holds _rapl_mutex."""
@@ -420,6 +469,8 @@ class RaplMonitor:
         with self._rapl_mutex:
             energy_uj = self._read_domain_uj_locked(self._selected_domain)
             package_uj = self._read_domain_uj_locked("package")
+            if package_uj < 0.0:
+                package_uj = energy_uj
             now_us = time.monotonic_ns() // 1_000
 
             snapshot = EnergySnapshot(

@@ -12,10 +12,14 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include <fcntl.h>
 #include <gtest/gtest.h>
 
+#include <filesystem>
+#include <fstream>
 #include <map>
 #include <string>
+#include <unistd.h>
 
 #include "poirot/utils/rapl_monitor.hpp"
 
@@ -150,7 +154,11 @@ TEST(RaplMonitorTest, FallsBackToPackageDomain) {
 }
 
 TEST(RaplMonitorTest, MissingRaplIsInvalid) {
-  RaplMonitor monitor("/tmp/poirot-no-such-rapl");
+  const auto missing =
+      std::filesystem::temp_directory_path() /
+      ("poirot-no-rapl-" + std::to_string(getpid()));
+  std::filesystem::remove_all(missing);
+  RaplMonitor monitor(missing.string());
   auto snapshot = monitor.read_snapshot();
   EXPECT_FALSE(snapshot.valid);
   EXPECT_DOUBLE_EQ(snapshot.energy_uj, 0.0);
@@ -170,4 +178,116 @@ TEST(RaplMonitorTest, DynamicEnergyNeverNegative) {
   EXPECT_DOUBLE_EQ(RaplMonitor::dynamic_energy_uj(100.0, 100000.0, 0.01), 0.0);
   EXPECT_DOUBLE_EQ(RaplMonitor::dynamic_energy_uj(1000.0, 100000.0, 0.005),
                    500.0);
+}
+
+
+TEST(RaplMonitorTest, ReadEnergyUsesPackageDomain) {
+  namespace fs = std::filesystem;
+  const fs::path root =
+      fs::temp_directory_path() /
+      ("poirot-rapl-test-" + std::to_string(getpid()));
+  fs::create_directories(root / "intel-rapl:0");
+  fs::create_directories(root / "intel-rapl:0:1");
+
+  auto write = [](const fs::path &path, const std::string &text) {
+    std::ofstream out(path);
+    out << text;
+  };
+
+  write(root / "intel-rapl:0" / "name", "package-0\n");
+  write(root / "intel-rapl:0" / "energy_uj", "1000\n");
+  write(root / "intel-rapl:0" / "max_energy_range_uj", "1000000000\n");
+  write(root / "intel-rapl:0:1" / "name", "core\n");
+  write(root / "intel-rapl:0:1" / "energy_uj", "1000\n");
+  write(root / "intel-rapl:0:1" / "max_energy_range_uj", "1000000000\n");
+
+  RaplMonitor monitor(root.string());
+  monitor.read_snapshot();
+  write(root / "intel-rapl:0" / "energy_uj", "1200\n");
+  write(root / "intel-rapl:0:1" / "energy_uj", "1100\n");
+
+  EXPECT_DOUBLE_EQ(monitor.read_energy_uj(), 200.0);
+  EXPECT_DOUBLE_EQ(monitor.read_selected_energy_uj(), 100.0);
+
+  fs::remove_all(root);
+}
+
+TEST(RaplMonitorTest, PackageEnergyDeltaUsesPackageFields) {
+  poirot::utils::EnergySnapshot start;
+  start.package_energy_uj = 0.0;
+  start.valid = true;
+  poirot::utils::EnergySnapshot end;
+  end.package_energy_uj = 250.0;
+  end.valid = true;
+  EXPECT_DOUBLE_EQ(RaplMonitor::package_energy_delta_uj(start, end), 250.0);
+}
+
+TEST(DomainCounterTest, WrapsAround) {
+  namespace fs = std::filesystem;
+  const fs::path path =
+      fs::temp_directory_path() /
+      ("poirot-counter-test-" + std::to_string(getpid()));
+  { std::ofstream out(path); out << "900\n"; }
+  const int fd = open(path.c_str(), O_RDONLY);
+  ASSERT_GE(fd, 0);
+  poirot::utils::DomainCounter counter;
+  counter.fd = fd;
+  counter.max_uj = 1000.0;
+  EXPECT_DOUBLE_EQ(counter.read(fd), 0.0);
+  { std::ofstream out(path, std::ios::trunc); out << "100\n"; }
+  EXPECT_DOUBLE_EQ(counter.read(fd), 200.0);
+  fs::remove(path);
+}
+
+TEST(RaplMonitorTest, RegularFileRootIsInvalid) {
+  namespace fs = std::filesystem;
+  const fs::path path =
+      fs::temp_directory_path() /
+      ("poirot-rapl-file-" + std::to_string(getpid()));
+  { std::ofstream out(path); out << "not a directory\n"; }
+  RaplMonitor monitor(path.string());
+  EXPECT_FALSE(monitor.read_snapshot().valid);
+  fs::remove(path);
+}
+
+TEST(RaplMonitorTest, MeanFrequency) {
+  EXPECT_DOUBLE_EQ(RaplMonitor::mean_freq_mhz(3000.0, 0.0), 3000.0);
+  EXPECT_DOUBLE_EQ(RaplMonitor::mean_freq_mhz(2000.0, 4000.0), 3000.0);
+  EXPECT_DOUBLE_EQ(RaplMonitor::mean_freq_mhz(0.0, 0.0), 0.0);
+}
+
+namespace {
+class TestableRaplMonitor : public RaplMonitor {
+public:
+  using RaplMonitor::RaplMonitor;
+  poirot::utils::IdleWindow &test_idle_window() { return idle_window(); }
+};
+} // namespace
+
+TEST(RaplMonitorTest, CalculateCallEnergySubtractsIdleRate) {
+  TestableRaplMonitor monitor("/tmp/poirot-no-such-rapl");
+  monitor.test_idle_window().rate_uj_per_us = 0.005;
+
+  poirot::utils::EnergySnapshot start;
+  start.time_us = 0;
+  start.valid = true;
+  poirot::utils::EnergySnapshot end;
+  end.energy_uj = 1000.0;
+  end.busy_us = 100000.0;
+  end.time_us = 100000;
+  end.valid = true;
+
+  EXPECT_DOUBLE_EQ(monitor.calculate_call_energy_uj(start, end, 50000.0),
+                   250.0);
+}
+
+TEST(RaplMonitorTest, SnapshotDomainRequiresValidSnapshot) {
+  poirot::utils::EnergySnapshot invalid;
+  invalid.domain = "core";
+  poirot::utils::EnergySnapshot valid;
+  valid.valid = true;
+  valid.domain = "core";
+  EXPECT_EQ(RaplMonitor::snapshot_domain(invalid, valid), "core");
+  EXPECT_EQ(RaplMonitor::snapshot_domain(valid, invalid), "core");
+  EXPECT_EQ(RaplMonitor::snapshot_domain(invalid, invalid), "");
 }

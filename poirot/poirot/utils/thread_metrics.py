@@ -53,6 +53,10 @@ class ThreadMetrics:
         self._statm_fd = -1
         self._statm_pid = -1
         self._io_local = threading.local()
+        # Short-TTL frequency caches: the cpufreq read sits on the measured
+        # start/stop path, so repeated calls must not reopen sysfs.
+        self._freq_cache: dict[int, tuple[float, float]] = {}
+        self._cpuinfo_cache: tuple[float, dict[int, float]] | None = None
 
     def __del__(self) -> None:
         """Close the cached process memory descriptor."""
@@ -110,6 +114,11 @@ class ThreadMetrics:
         if cpu_id < 0:
             return 0.0
 
+        now = time.monotonic()
+        cached = self._freq_cache.get(cpu_id)
+        if cached is not None and now - cached[1] < 0.1:
+            return cached[0]
+
         freq_path = (
             f"/sys/devices/system/cpu/cpu{cpu_id}/cpufreq/scaling_cur_freq"
         )
@@ -117,22 +126,33 @@ class ThreadMetrics:
             with open(freq_path, "r") as handle:
                 freq = self.parse_scaling_freq_khz(handle.read())
             if freq > 0.0:
+                self._freq_cache[cpu_id] = (freq, now)
                 return freq
         except OSError:
             pass
 
-        try:
-            with open("/proc/cpuinfo", "r") as handle:
-                in_cpu = False
-                for line in handle:
-                    if line.startswith("processor"):
-                        in_cpu = line.split(":", 1)[1].strip() == str(cpu_id)
-                    elif in_cpu and line.startswith("cpu MHz"):
-                        return float(line.split(":", 1)[1].strip())
-        except (OSError, ValueError, IndexError):
-            pass
+        if self._cpuinfo_cache is not None and now - self._cpuinfo_cache[0] < 0.5:
+            freq = self._cpuinfo_cache[1].get(cpu_id, 0.0)
+        else:
+            freqs: dict[int, float] = {}
+            current_cpu = -1
+            try:
+                with open("/proc/cpuinfo", "r") as handle:
+                    for line in handle:
+                        if line.startswith("processor"):
+                            current_cpu = int(line.split(":", 1)[1].strip())
+                        elif line.startswith("cpu MHz") and current_cpu >= 0:
+                            freqs[current_cpu] = float(
+                                line.split(":", 1)[1].strip()
+                            )
+            except (OSError, ValueError, IndexError):
+                freqs = {}
+            self._cpuinfo_cache = (now, freqs)
+            freq = freqs.get(cpu_id, 0.0)
 
-        return 0.0
+        if freq > 0.0:
+            self._freq_cache[cpu_id] = (freq, now)
+        return freq
 
     def read_cpu_context(self) -> CpuContext:
         """Return the CPU id and effective frequency for this thread."""

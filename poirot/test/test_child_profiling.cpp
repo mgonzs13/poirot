@@ -222,6 +222,10 @@ TEST_F(ChildProfilingTest, ReportsExclusiveNestedEnergy) {
   ASSERT_TRUE(wait_for_message("NestedOuter", outer));
   ASSERT_TRUE(wait_for_message("NestedInner", inner));
 
+  if (outer->function.call.data.cpu_energy_uj <= 0.0) {
+    GTEST_SKIP() << "RAPL energy unavailable on this host";
+  }
+  EXPECT_GT(outer->function.call.data.cpu_energy_uj, 0.0);
   EXPECT_GE(outer->function.call.data.cpu_energy_exclusive_uj, 0.0);
   EXPECT_LE(outer->function.call.data.cpu_energy_exclusive_uj,
             outer->function.call.data.cpu_energy_uj);

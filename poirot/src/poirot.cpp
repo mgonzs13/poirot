@@ -403,9 +403,8 @@ void Poirot::stop_profiling() {
       static_cast<double>(this->system_info_.cpu_info.cores);
 
   double cpu_total_energy_delta_uj =
-      (ctx.start_cpu_snapshot.valid && end_cpu_snapshot.valid)
-          ? (end_cpu_snapshot.energy_uj - ctx.start_cpu_snapshot.energy_uj)
-          : 0.0;
+      utils::RaplMonitor::package_energy_delta_uj(ctx.start_cpu_snapshot,
+                                                  end_cpu_snapshot);
   double gpu_energy_delta_uj = end_gpu_energy_uj - ctx.start_gpu_energy_uj;
 
   // CPU energy was attributed after the context pop, using the combined
@@ -448,11 +447,8 @@ void Poirot::stop_profiling() {
   call.data.child_energy_uj = child_energy_uj;
   call.data.cpu_total_energy_uj = cpu_total_energy_delta_uj;
 
-  const double start_freq = ctx.start_cpu_context.freq_mhz;
-  const double end_freq = end_cpu_context.freq_mhz;
-  const int valid_freqs = (start_freq > 0.0 ? 1 : 0) + (end_freq > 0.0 ? 1 : 0);
-  const double cpu_freq_mhz =
-      valid_freqs > 0 ? (start_freq + end_freq) / valid_freqs : 0.0;
+  const double cpu_freq_mhz = utils::RaplMonitor::mean_freq_mhz(
+      ctx.start_cpu_context.freq_mhz, end_cpu_context.freq_mhz);
   const int cpu_id = end_cpu_context.cpu_id >= 0 ? end_cpu_context.cpu_id
                                                  : ctx.start_cpu_context.cpu_id;
   const double delta_busy_us =
@@ -460,8 +456,8 @@ void Poirot::stop_profiling() {
           ? end_cpu_snapshot.busy_us - ctx.start_cpu_snapshot.busy_us
           : 0.0;
   const std::string cpu_energy_domain =
-      !end_cpu_snapshot.domain.empty() ? end_cpu_snapshot.domain
-                                       : ctx.start_cpu_snapshot.domain;
+      utils::RaplMonitor::snapshot_domain(ctx.start_cpu_snapshot,
+                                          end_cpu_snapshot);
   call.data.cpu_id = cpu_id;
   call.data.cpu_freq_mhz = cpu_freq_mhz;
   call.data.cpu_cycles =

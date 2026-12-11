@@ -103,6 +103,9 @@ def test_nested_calls_have_exclusive_energy():
 
         outer = profiler._statistics["nested_outer"].call.data
         inner_data = profiler._statistics["nested_inner"].call.data
+        if outer.cpu_energy_uj <= 0.0:
+            pytest.skip("RAPL energy unavailable on this host")
+        assert outer.cpu_energy_uj > 0.0
         assert outer.cpu_energy_exclusive_uj >= 0.0
         assert outer.cpu_energy_exclusive_uj <= outer.cpu_energy_uj
         assert outer.cpu_energy_exclusive_uj == pytest.approx(

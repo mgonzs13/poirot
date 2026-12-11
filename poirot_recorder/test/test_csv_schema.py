@@ -12,23 +12,53 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import re
 from pathlib import Path
 
-HEADER = "timestamp_sec,timestamp_nanosec,"
+ENERGY_FIELDS = [
+    "cpu_energy_uj",
+    "cpu_total_energy_uj",
+    "cpu_energy_exclusive_uj",
+    "cpu_energy_domain",
+    "cpu_id",
+    "cpu_freq_mhz",
+    "cpu_cycles",
+    "energy_quality_flags",
+]
 
 
-def test_header_contains_energy_context_columns():
-    source = (
+def _source() -> str:
+    return (
         Path(__file__).resolve().parents[1]
         / "src"
         / "poirot_recorder_node.cpp"
     ).read_text()
-    for column in [
-        "cpu_energy_exclusive_uj",
-        "cpu_energy_domain",
-        "cpu_id",
-        "cpu_freq_mhz",
-        "cpu_cycles",
-        "energy_quality_flags",
-    ]:
+
+
+def _header_columns(source: str) -> list[str]:
+    block = source.split("void PoirotRecorderNode::write_csv_header()")[1]
+    block = block.split("void PoirotRecorderNode::data_callback")[0]
+    text = "".join(re.findall(r'<<\s*"([^"]*)"', block))
+    return [column for column in text.replace("\n", "").split(",") if column]
+
+
+def test_header_contains_energy_context_columns():
+    source = _source()
+    for column in ENERGY_FIELDS:
         assert column in source
+
+
+def test_header_has_no_duplicate_columns():
+    columns = _header_columns(_source())
+    assert len(columns) == len(set(columns))
+
+
+def test_header_and_row_energy_columns_are_in_the_same_order():
+    source = _source()
+    columns = _header_columns(source)
+    header_positions = [columns.index(field) for field in ENERGY_FIELDS]
+    assert header_positions == sorted(header_positions)
+
+    row_block = source.split("// CPU metrics")[1].split("// GPU metrics")[0]
+    row_positions = [row_block.index(f"data.{field}") for field in ENERGY_FIELDS]
+    assert row_positions == sorted(row_positions)

@@ -190,6 +190,23 @@ public:
                                   double idle_rate_uj_per_us);
 
   /**
+   * @brief Return the raw package-domain delta for a call.
+   */
+  static double package_energy_delta_uj(const EnergySnapshot &start,
+                                        const EnergySnapshot &end);
+
+  /**
+   * @brief Return the mean of the valid start/end frequency samples.
+   */
+  static double mean_freq_mhz(double start_freq_mhz, double end_freq_mhz);
+
+  /**
+   * @brief Return a domain name only when the corresponding snapshot is valid.
+   */
+  static std::string snapshot_domain(const EnergySnapshot &start,
+                                     const EnergySnapshot &end);
+
+  /**
    * @brief Return the bitmask of attribution caveats for one call.
    * @param thread_cpu_delta_us Thread CPU time of the call.
    * @param delta_busy_us System busy-time delta of the call.
@@ -215,8 +232,12 @@ public:
   ~RaplMonitor();
 
   /**
-   * @brief Read accumulated selected-domain energy in microjoules.
-   * @return Accumulated energy consumption in microjoules, or -1.0.
+   * @brief Read accumulated package energy in microjoules.
+   *
+   * Keeps the historical package-domain contract used by the experiment
+   * scripts and by `cpu_total_energy_uj`.
+   *
+   * @return Accumulated package energy in microjoules, or -1.0.
    */
   double read_energy_uj();
 
@@ -225,6 +246,12 @@ public:
    * @return Accumulated package energy in microjoules, or -1.0.
    */
   double read_package_energy_uj();
+
+  /**
+   * @brief Read accumulated selected-domain (core-preferred) energy.
+   * @return Accumulated selected-domain energy in microjoules, or -1.0.
+   */
+  double read_selected_energy_uj();
 
   /// @brief Minimum interval for the measured attribution path (20 ms).
   static constexpr double MIN_INTERVAL_US = 20000.0;
@@ -282,6 +309,11 @@ public:
                                   double thread_cpu_delta_us);
 
 protected:
+  /**
+   * @brief Access the idle window (used by tests and subclasses).
+   */
+  IdleWindow &idle_window() { return idle_window_; }
+
   /**
    * @brief Discover package/core/uncore domains and open their counters.
    * @return Domain name -> sysfs path.

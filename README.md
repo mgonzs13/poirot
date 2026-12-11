@@ -40,6 +40,7 @@
 ## Table of Contents
 
 - [Features](#features)
+- [Measurement Validity](#measurement-validity)
 - [Installation](#installation)
 - [Usage](#usage)
 - [Demos](#demos)
@@ -54,6 +55,10 @@
 - **CSV Recorder (poirot_recorder)**: Records profiling data to CSV for analysis.
 - **Demo Applications (poirot_demos)**: Examples for ROS 2 profiling.
 - **Message Definitions (poirot_msgs)**: Custom ROS 2 messages for profiling data.
+
+## Measurement Validity
+
+CPU time is scheduled time and depends on the CPU frequency. POIROT reports the selected RAPL domain, the effective frequency, an approximate cycle count, and an `energy_quality_flags` bitmask for every call. It prefers the `core` domain and subtracts an idle baseline before attributing energy. Read [docs/measurement-validity.md](docs/measurement-validity.md) before comparing implementations or quoting energy numbers across hosts; fix the frequency and isolate the core for a fair comparison.
 
 ## Installation
 

@@ -354,12 +354,9 @@ class Poirot:
         )
         system_cpu_delta_us = wall_time_delta_us * float(self._system_info.cpu_info.cores)
 
-        if ctx.start_cpu_snapshot.valid and end_cpu_snapshot.valid:
-            cpu_total_energy_delta_uj = (
-                end_cpu_snapshot.energy_uj - ctx.start_cpu_snapshot.energy_uj
-            )
-        else:
-            cpu_total_energy_delta_uj = 0.0
+        cpu_total_energy_delta_uj = self._rapl_monitor.package_energy_delta_uj(
+            ctx.start_cpu_snapshot, end_cpu_snapshot
+        )
         gpu_energy_delta_uj = end_gpu_energy_uj - ctx.start_gpu_energy_uj
 
         # CPU energy was attributed after the context pop, using the combined
@@ -398,10 +395,9 @@ class Poirot:
         call.data.child_energy_uj = child_energy_uj
         call.data.cpu_total_energy_uj = cpu_total_energy_delta_uj
 
-        start_freq = ctx.start_cpu_context.freq_mhz
-        end_freq = end_cpu_context.freq_mhz
-        valid_freqs = [freq for freq in (start_freq, end_freq) if freq > 0.0]
-        cpu_freq_mhz = sum(valid_freqs) / len(valid_freqs) if valid_freqs else 0.0
+        cpu_freq_mhz = self._rapl_monitor.mean_freq_mhz(
+            ctx.start_cpu_context.freq_mhz, end_cpu_context.freq_mhz
+        )
         cpu_id = (
             end_cpu_context.cpu_id
             if end_cpu_context.cpu_id >= 0
@@ -412,8 +408,8 @@ class Poirot:
             if ctx.start_cpu_snapshot.valid and end_cpu_snapshot.valid
             else 0.0
         )
-        cpu_energy_domain = (
-            end_cpu_snapshot.domain or ctx.start_cpu_snapshot.domain
+        cpu_energy_domain = self._rapl_monitor.snapshot_domain(
+            ctx.start_cpu_snapshot, end_cpu_snapshot
         )
         call.data.cpu_id = cpu_id
         call.data.cpu_freq_mhz = cpu_freq_mhz
