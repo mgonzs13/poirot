@@ -15,6 +15,7 @@
 #ifndef POIROT_TUI__DATA_MANAGER_HPP_
 #define POIROT_TUI__DATA_MANAGER_HPP_
 
+#include <cstdint>
 #include <deque>
 #include <map>
 #include <memory>
@@ -41,6 +42,9 @@ struct DataPoint {
   int64_t io_write_bytes;
   int64_t ctx_switches;
   double cpu_energy_uj;
+  double cpu_energy_exclusive_uj;
+  double cpu_freq_mhz;
+  uint8_t energy_quality_flags;
   double gpu_energy_uj;
   double energy_uj;
   double co2_ug;
@@ -61,6 +65,9 @@ struct FunctionRow {
   int64_t io_write_bytes;
   int64_t ctx_switches;
   double cpu_energy_uj;
+  double cpu_energy_exclusive_uj;
+  double cpu_freq_mhz;
+  uint8_t energy_quality_flags;
   double gpu_energy_uj;
   double energy_uj;
   double co2_ug;

@@ -40,7 +40,7 @@ from poirot.utils.rapl_monitor import RaplMonitor, EnergySnapshot
 from poirot.utils.gpu_monitor import GpuMonitor, GpuTdpType
 from poirot.utils.string_utils import StringUtils
 from poirot.utils.system_info_reader import SystemInfoReader
-from poirot.utils.thread_metrics import ThreadMetrics
+from poirot.utils.thread_metrics import CpuContext, ThreadMetrics
 
 # Type variable for generic function decoration
 F = TypeVar("F", bound=Callable[..., Any])
@@ -81,9 +81,11 @@ class ThreadProfilingContext:
     start_io_write_bytes: int = 0
     start_context_switches: int = 0
     start_cpu_snapshot: EnergySnapshot = field(default_factory=EnergySnapshot)
+    start_cpu_context: CpuContext = field(default_factory=CpuContext)
     start_gpu_energy_uj: float = 0.0
     include_children: bool = False
     start_children_usage: Any = None
+    direct_child_cpu_energy_uj: float = 0.0
     thread_id: int = 0
 
 
@@ -261,6 +263,7 @@ class Poirot:
 
         ctx.start_context_switches = self._thread_metrics.read_context_switches()
         ctx.start_cpu_snapshot = self._rapl_monitor.read_snapshot()
+        ctx.start_cpu_context = self._thread_metrics.read_cpu_context()
         ctx.start_cpu_time_us = self._thread_metrics.read_cpu_time_us()
         ctx.start_process_cpu_time_us = self._thread_metrics.read_process_cpu_time_us()
         ctx.start_time = time.perf_counter()
@@ -285,6 +288,7 @@ class Poirot:
         end_io_write_bytes = end_io_bytes.write_bytes
 
         end_context_switches = self._thread_metrics.read_context_switches()
+        end_cpu_context = self._thread_metrics.read_cpu_context()
         end_cpu_snapshot = self._rapl_monitor.read_snapshot()
 
         # Child usage must be read at the call boundary, together with the
@@ -320,6 +324,7 @@ class Poirot:
             stack = self._thread_contexts.get(thread_id, [])
             if not stack:
                 return
+            has_parent = len(stack) > 1
             ctx = stack.pop()
             if not stack:
                 del self._thread_contexts[thread_id]
@@ -360,6 +365,17 @@ class Poirot:
         # CPU energy was attributed after the context pop, using the combined
         # thread + child CPU basis when include_children is enabled.
         thread_cpu_energy_uj = cpu_energy_uj
+        cpu_energy_exclusive_uj = max(
+            0.0, thread_cpu_energy_uj - ctx.direct_child_cpu_energy_uj
+        )
+
+        if has_parent:
+            with self._contexts_lock:
+                parent_stack = self._thread_contexts.get(thread_id, [])
+                if parent_stack:
+                    parent_stack[-1].direct_child_cpu_energy_uj += (
+                        thread_cpu_energy_uj
+                    )
 
         # Total energy
         total_energy_uj = thread_cpu_energy_uj + gpu_energy_delta_uj
@@ -381,6 +397,39 @@ class Poirot:
         call.data.child_cpu_time_us = int(child_cpu_delta_us)
         call.data.child_energy_uj = child_energy_uj
         call.data.cpu_total_energy_uj = cpu_total_energy_delta_uj
+
+        start_freq = ctx.start_cpu_context.freq_mhz
+        end_freq = end_cpu_context.freq_mhz
+        valid_freqs = [freq for freq in (start_freq, end_freq) if freq > 0.0]
+        cpu_freq_mhz = sum(valid_freqs) / len(valid_freqs) if valid_freqs else 0.0
+        cpu_id = (
+            end_cpu_context.cpu_id
+            if end_cpu_context.cpu_id >= 0
+            else ctx.start_cpu_context.cpu_id
+        )
+        delta_busy_us = (
+            end_cpu_snapshot.busy_us - ctx.start_cpu_snapshot.busy_us
+            if ctx.start_cpu_snapshot.valid and end_cpu_snapshot.valid
+            else 0.0
+        )
+        cpu_energy_domain = (
+            end_cpu_snapshot.domain or ctx.start_cpu_snapshot.domain
+        )
+        call.data.cpu_id = cpu_id
+        call.data.cpu_freq_mhz = cpu_freq_mhz
+        call.data.cpu_cycles = self._rapl_monitor.cpu_cycles(
+            combined_cpu_delta_us, cpu_freq_mhz
+        )
+        call.data.cpu_energy_exclusive_uj = cpu_energy_exclusive_uj
+        call.data.energy_quality_flags = self._rapl_monitor.quality_flags(
+            combined_cpu_delta_us,
+            delta_busy_us,
+            has_parent,
+            ctx.start_cpu_context.cpu_id,
+            end_cpu_context.cpu_id,
+            cpu_energy_domain,
+        )
+        call.data.cpu_energy_domain = cpu_energy_domain
 
         # GPU data
         call.data.gpu_utilization_percent = (

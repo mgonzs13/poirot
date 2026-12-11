@@ -36,4 +36,9 @@ install(DIRECTORY include/
   DESTINATION include
 )
 
+if(BUILD_TESTING)
+  find_package(ament_cmake_pytest REQUIRED)
+  ament_add_pytest_test(test_csv_schema test/test_csv_schema.py)
+endif()
+
 ament_package()

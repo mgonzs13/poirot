@@ -265,6 +265,7 @@ void Poirot::start_profiling(const std::string &function_name,
     ctx.start_mem_kb = status.mem_kb;
     ctx.start_context_switches = status.ctx_switches;
     ctx.start_cpu_time_us = status.cpu_time_us;
+    ctx.start_cpu_context = this->thread_metrics_.read_cpu_context();
 
     auto io_bytes = this->thread_metrics_.read_io_bytes();
     ctx.start_io_read_bytes = io_bytes.read_bytes;
@@ -314,11 +315,13 @@ void Poirot::stop_profiling() {
   int64_t end_io_read_bytes = 0;
   int64_t end_io_write_bytes = 0;
   int64_t end_cpu_time_us = 0;
+  utils::CpuContext end_cpu_context;
   if (sample_slow_metrics) {
     auto end_status = this->thread_metrics_.read_thread_status();
     end_mem_kb = end_status.mem_kb;
     end_context_switches = end_status.ctx_switches;
     end_cpu_time_us = end_status.cpu_time_us;
+    end_cpu_context = this->thread_metrics_.read_cpu_context();
 
     auto end_io_bytes = this->thread_metrics_.read_io_bytes();
     end_io_read_bytes = end_io_bytes.read_bytes;
@@ -354,6 +357,7 @@ void Poirot::stop_profiling() {
   // threads can hold while doing snapshot I/O.
   ThreadProfilingContext ctx;
   double thread_cpu_delta_us = 0.0;
+  bool has_parent = false;
   {
     std::lock_guard<std::mutex> lock(this->contexts_mutex_);
     auto thread_id = std::this_thread::get_id();
@@ -361,6 +365,7 @@ void Poirot::stop_profiling() {
     if (stack.empty()) {
       return;
     }
+    has_parent = stack.size() > 1;
     ctx = std::move(stack.back());
     stack.pop_back();
     if (stack.empty()) {
@@ -406,6 +411,16 @@ void Poirot::stop_profiling() {
   // CPU energy was attributed after the context pop, using the combined
   // thread + child CPU basis when include_children is enabled.
   double thread_cpu_energy_uj = cpu_energy_uj;
+  double cpu_energy_exclusive_uj =
+      std::max(0.0, thread_cpu_energy_uj - ctx.direct_child_cpu_energy_uj);
+
+  if (has_parent) {
+    std::lock_guard<std::mutex> lock(this->contexts_mutex_);
+    auto it = this->thread_contexts_.find(std::this_thread::get_id());
+    if (it != this->thread_contexts_.end() && !it->second.empty()) {
+      it->second.back().direct_child_cpu_energy_uj += thread_cpu_energy_uj;
+    }
+  }
 
   // Calculate total energy (CPU + GPU)
   double total_energy_uj = thread_cpu_energy_uj + gpu_energy_delta_uj;
@@ -432,6 +447,30 @@ void Poirot::stop_profiling() {
   call.data.child_cpu_time_us = static_cast<int64_t>(child_cpu_delta_us);
   call.data.child_energy_uj = child_energy_uj;
   call.data.cpu_total_energy_uj = cpu_total_energy_delta_uj;
+
+  const double start_freq = ctx.start_cpu_context.freq_mhz;
+  const double end_freq = end_cpu_context.freq_mhz;
+  const int valid_freqs = (start_freq > 0.0 ? 1 : 0) + (end_freq > 0.0 ? 1 : 0);
+  const double cpu_freq_mhz =
+      valid_freqs > 0 ? (start_freq + end_freq) / valid_freqs : 0.0;
+  const int cpu_id = end_cpu_context.cpu_id >= 0 ? end_cpu_context.cpu_id
+                                                 : ctx.start_cpu_context.cpu_id;
+  const double delta_busy_us =
+      (ctx.start_cpu_snapshot.valid && end_cpu_snapshot.valid)
+          ? end_cpu_snapshot.busy_us - ctx.start_cpu_snapshot.busy_us
+          : 0.0;
+  const std::string cpu_energy_domain =
+      !end_cpu_snapshot.domain.empty() ? end_cpu_snapshot.domain
+                                       : ctx.start_cpu_snapshot.domain;
+  call.data.cpu_id = cpu_id;
+  call.data.cpu_freq_mhz = cpu_freq_mhz;
+  call.data.cpu_cycles =
+      utils::RaplMonitor::cpu_cycles(combined_cpu_delta_us, cpu_freq_mhz);
+  call.data.cpu_energy_exclusive_uj = cpu_energy_exclusive_uj;
+  call.data.energy_quality_flags = utils::RaplMonitor::quality_flags(
+      combined_cpu_delta_us, delta_busy_us, has_parent,
+      ctx.start_cpu_context.cpu_id, end_cpu_context.cpu_id, cpu_energy_domain);
+  call.data.cpu_energy_domain = cpu_energy_domain;
 
   // GPU data: utilization is the time-averaged attributed share over the
   // call, clamped to a percentage ([0, 100]).

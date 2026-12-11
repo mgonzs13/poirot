@@ -77,3 +77,36 @@ def test_folds_reaped_child_into_cpu_time():
         assert decorated_stats.call.data.child_cpu_time_us > 0
     finally:
         rclpy.shutdown()
+
+
+def test_nested_calls_have_exclusive_energy():
+    rclpy.init()
+    try:
+        profiler = Poirot()
+
+        def burn_ms(milliseconds):
+            import time
+
+            start = time.perf_counter()
+            while (time.perf_counter() - start) * 1000.0 < milliseconds:
+                pass
+
+        def inner():
+            profiler.start_profiling("nested_inner", __file__, 0)
+            burn_ms(30.0)
+            profiler.stop_profiling()
+
+        profiler.start_profiling("nested_outer", __file__, 0)
+        inner()
+        burn_ms(30.0)
+        profiler.stop_profiling()
+
+        outer = profiler._statistics["nested_outer"].call.data
+        inner_data = profiler._statistics["nested_inner"].call.data
+        assert outer.cpu_energy_exclusive_uj >= 0.0
+        assert outer.cpu_energy_exclusive_uj <= outer.cpu_energy_uj
+        assert outer.cpu_energy_exclusive_uj == pytest.approx(
+            max(0.0, outer.cpu_energy_uj - inner_data.cpu_energy_uj), abs=1e-6
+        )
+    finally:
+        rclpy.shutdown()

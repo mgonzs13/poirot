@@ -70,10 +70,12 @@ struct ThreadProfilingContext {
   int64_t start_io_write_bytes = 0;
   int64_t start_context_switches = 0;
   utils::EnergySnapshot start_cpu_snapshot;
+  utils::CpuContext start_cpu_context;
   double start_gpu_energy_uj = 0.0;
   bool include_children = false;
   bool sample_slow_metrics = true;
   struct rusage start_children_usage {};
+  double direct_child_cpu_energy_uj = 0.0;
   std::thread::id thread_id;
 };
 

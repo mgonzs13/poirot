@@ -15,6 +15,7 @@
 #include <gtest/gtest.h>
 #include <sys/resource.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <map>
@@ -192,4 +193,40 @@ TEST_F(ChildProfilingTest, MacroWithChildrenProfilesBusyChild) {
   poirot_msgs::msg::ProfilingData::SharedPtr received;
   ASSERT_TRUE(wait_for_message("profiled_busy_child", received));
   EXPECT_GT(received->function.call.data.child_cpu_time_us, 0);
+}
+
+
+namespace {
+void burn_cpu_for_ms(int milliseconds) {
+  const auto start = std::chrono::steady_clock::now();
+  while (std::chrono::duration_cast<std::chrono::milliseconds>(
+             std::chrono::steady_clock::now() - start)
+             .count() < milliseconds) {
+  }
+}
+} // namespace
+
+TEST_F(ChildProfilingTest, ReportsExclusiveNestedEnergy) {
+  auto &profiler = poirot::Poirot::get_instance();
+  wait_for_publisher();
+
+  profiler.start_profiling("NestedOuter", __FILE__, __LINE__);
+  profiler.start_profiling("NestedInner", __FILE__, __LINE__);
+  burn_cpu_for_ms(30);
+  profiler.stop_profiling();
+  burn_cpu_for_ms(30);
+  profiler.stop_profiling();
+
+  poirot_msgs::msg::ProfilingData::SharedPtr outer;
+  poirot_msgs::msg::ProfilingData::SharedPtr inner;
+  ASSERT_TRUE(wait_for_message("NestedOuter", outer));
+  ASSERT_TRUE(wait_for_message("NestedInner", inner));
+
+  EXPECT_GE(outer->function.call.data.cpu_energy_exclusive_uj, 0.0);
+  EXPECT_LE(outer->function.call.data.cpu_energy_exclusive_uj,
+            outer->function.call.data.cpu_energy_uj);
+  EXPECT_NEAR(outer->function.call.data.cpu_energy_exclusive_uj,
+              std::max(0.0, outer->function.call.data.cpu_energy_uj -
+                                inner->function.call.data.cpu_energy_uj),
+              1e-6);
 }
