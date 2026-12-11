@@ -752,8 +752,8 @@ std::mutex &instance_mutex() {
   return mutex;
 }
 
-std::unique_ptr<Poirot> &instance_storage() {
-  static std::unique_ptr<Poirot> profiler;
+Poirot *&instance_storage() {
+  static Poirot *profiler = nullptr;
   return profiler;
 }
 
@@ -767,9 +767,9 @@ Poirot &Poirot::get_instance() {
   std::lock_guard<std::mutex> lock(instance_mutex());
   auto &profiler = instance_storage();
   const pid_t pid = getpid();
-  if (!profiler || instance_pid() != pid) {
-    profiler.reset();
-    profiler = std::make_unique<Poirot>();
+  if (profiler == nullptr || instance_pid() != pid) {
+    delete profiler;
+    profiler = new Poirot();
     instance_pid() = pid;
   }
   return *profiler;
@@ -781,6 +781,7 @@ uint64_t Poirot::dropped_messages() const {
 
 void Poirot::reset_instance() {
   std::lock_guard<std::mutex> lock(instance_mutex());
-  instance_storage().reset();
+  delete instance_storage();
+  instance_storage() = nullptr;
   instance_pid() = 0;
 }
