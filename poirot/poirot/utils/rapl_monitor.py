@@ -48,6 +48,7 @@ class EnergySnapshot:
     energy_uj: float = 0.0
     package_energy_uj: float = 0.0
     busy_us: float = 0.0
+    package_busy_us: float = 0.0
     time_us: int = 0
     valid: bool = False
     domain: str = ""
@@ -219,6 +220,7 @@ class RaplMonitor:
         rapl_root: str = RAPL_PATH,
         idle_min_fraction: float = IDLE_MIN_FRACTION,
         cpu_root: str = "/sys/devices/system/cpu",
+        energy_scope: str = "",
     ) -> None:
         """
         Constructor.
@@ -227,17 +229,20 @@ class RaplMonitor:
             rapl_root: Directory containing the powercap domain entries.
             idle_min_fraction: Busy fraction below which a window is idle.
             cpu_root: Root of the CPU topology tree.
+            energy_scope: "package" (default) or "thread".
         """
         # Mutex for thread-safe RAPL readings
         self._rapl_mutex = threading.Lock()
         # Root of the powercap hierarchy (injectable for tests).
         self._rapl_root: str = rapl_root
         self._cpu_root: str = cpu_root
+        scope = energy_scope or os.environ.get("POIROT_ENERGY_SCOPE", "package")
+        self._energy_scope = "thread" if scope == "thread" else "package"
         self._package_ids: list[int] = []
         self._host_max_freq_khz = 0
         self._host_max_freq_khz = self._detect_host_max_freq()
         self._topology_cache: dict[int, tuple[int, int, bool, int]] = {}
-        self._busy_cache: dict[int, tuple[int, float]] = {}
+        self._busy_cache: dict[int, tuple[int, float, float]] = {}
         self._package_cache: tuple[int, float] = (0, 0.0)
         # Domain name -> sysfs paths (one per package for core/package).
         self._domain_paths: dict[str, list[str]] = {}
@@ -682,33 +687,33 @@ class RaplMonitor:
         except (AttributeError, OSError):
             return 0.0
 
-    def _read_system_busy_us_locked(self, cpu_id: int = -1) -> float:
-        """Read per-CPU busy time from /proc/stat; caller holds _rapl_mutex."""
+    def _read_busy_us_locked(self, cpu_id: int = -1) -> tuple[float, float]:
+        """Read per-CPU and package-wide busy time from /proc/stat."""
         now_us = time.monotonic_ns() // 1_000
         cached = self._busy_cache.get(cpu_id)
         if cached is not None and now_us - cached[0] < BUSY_CACHE_US:
-            return cached[1]
+            return cached[1], cached[2]
         if self._stat_fd < 0:
             self._stat_fd = self._open_stat_file()
         if self._stat_fd < 0:
-            return 0.0
+            return 0.0, 0.0
 
         try:
             data = os.pread(self._stat_fd, 8192, 0)
             lines = data.decode("ascii", "ignore").splitlines()
             clk_tck = float(os.sysconf("SC_CLK_TCK"))
         except (OSError, ValueError, IndexError):
-            return 0.0
+            return 0.0, 0.0
 
         target = f"cpu{cpu_id}" if cpu_id >= 0 else "cpu"
+        cpu_busy = 0.0
         for line in lines:
             if line.startswith(target + " "):
-                busy = self.parse_proc_stat_line_busy_us(line, clk_tck)
-                self._busy_cache[cpu_id] = (now_us, busy)
-                return busy
-        busy = self.parse_proc_stat_busy_us(lines[0], clk_tck)
-        self._busy_cache[cpu_id] = (now_us, busy)
-        return busy
+                cpu_busy = self.parse_proc_stat_line_busy_us(line, clk_tck)
+                break
+        package_busy = self.parse_proc_stat_busy_us(lines[0], clk_tck)
+        self._busy_cache[cpu_id] = (now_us, cpu_busy, package_busy)
+        return cpu_busy, package_busy
 
     def _cached_domain_sum_locked(
         self, domain: str, cache: tuple[int, float], now_us: int
@@ -717,6 +722,11 @@ class RaplMonitor:
             return cache[1], cache
         value = self._read_domain_uj_locked(domain)
         return value, (now_us, value)
+
+    @property
+    def energy_scope(self) -> str:
+        """Return the active attribution scope."""
+        return self._energy_scope
 
     @property
     def topology_cache_size(self) -> int:
@@ -760,10 +770,12 @@ class RaplMonitor:
                 package_uj = energy_uj
 
             package_count = len(self._domain_paths.get("package", []))
+            cpu_busy_us, package_busy_us = self._read_busy_us_locked(cpu_id)
             snapshot = EnergySnapshot(
                 energy_uj=max(0.0, energy_uj),
                 package_energy_uj=max(0.0, package_uj),
-                busy_us=self._read_system_busy_us_locked(cpu_id),
+                busy_us=cpu_busy_us,
+                package_busy_us=package_busy_us,
                 time_us=now_us,
                 valid=energy_uj >= 0.0,
                 process_cpu_us=self._read_process_cpu_us(),
@@ -783,11 +795,16 @@ class RaplMonitor:
                 if snapshot.socket_valid
                 else snapshot.energy_uj
             )
+            attribution_busy_us = (
+                snapshot.package_busy_us
+                if self._energy_scope == "package"
+                else snapshot.busy_us
+            )
             if snapshot.valid:
                 self._idle_window.update(
                     now_us,
                     attribution_energy_uj,
-                    snapshot.busy_us,
+                    attribution_busy_us,
                     RATE_WINDOW_US,
                     self._cpu_count,
                     snapshot.process_cpu_us,
@@ -795,7 +812,7 @@ class RaplMonitor:
                 self._rate_window.update(
                     now_us,
                     attribution_energy_uj,
-                    snapshot.busy_us,
+                    attribution_busy_us,
                     RATE_WINDOW_US,
                     self._idle_window.rate_uj_per_us,
                     MIN_ENERGY_DELTA_UJ,
@@ -831,7 +848,10 @@ class RaplMonitor:
             delta_energy_uj = end.socket_energy_uj - start.socket_energy_uj
         else:
             delta_energy_uj = end.energy_uj - start.energy_uj
-        delta_busy_us = end.busy_us - start.busy_us
+        if self._energy_scope == "package":
+            delta_busy_us = end.package_busy_us - start.package_busy_us
+        else:
+            delta_busy_us = end.busy_us - start.busy_us
         delta_wall_us = max(0, end.time_us - start.time_us)
 
         with self._rapl_mutex:

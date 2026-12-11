@@ -139,12 +139,12 @@ def test_calculate_call_energy_subtracts_idle_rate(tmp_path):
     monitor = RaplMonitor(str(tmp_path))
     monitor._idle_window.rate_uj_per_us = 0.005
     start = EnergySnapshot(
-        energy_uj=0.0, package_energy_uj=0.0, busy_us=0.0, time_us=0,
-        valid=True, domain="core",
+        energy_uj=0.0, package_energy_uj=0.0, busy_us=0.0,
+        package_busy_us=0.0, time_us=0, valid=True, domain="core",
     )
     end = EnergySnapshot(
         energy_uj=1000.0, package_energy_uj=1000.0, busy_us=100000.0,
-        time_us=100000, valid=True, domain="core",
+        package_busy_us=100000.0, time_us=100000, valid=True, domain="core",
     )
     assert monitor.calculate_call_energy_uj(start, end, 50000.0) == pytest.approx(
         250.0
@@ -332,3 +332,22 @@ def test_nested_core_domain_is_discovered(tmp_path):
     monitor = RaplMonitor(str(tmp_path))
     assert monitor._selected_domain == "core"
     assert "core" in monitor._counters
+
+
+def test_energy_scope_uses_package_busy(tmp_path):
+    monitor = RaplMonitor(str(tmp_path), energy_scope="package")
+    start = EnergySnapshot(
+        energy_uj=0.0, busy_us=0.0, package_busy_us=0.0, time_us=0,
+        valid=True,
+    )
+    end = EnergySnapshot(
+        energy_uj=1000.0, busy_us=50000.0, package_busy_us=200000.0,
+        time_us=100000, valid=True,
+    )
+    assert monitor.calculate_call_energy_uj(start, end, 50000.0) == pytest.approx(
+        250.0
+    )
+    thread_monitor = RaplMonitor(str(tmp_path), energy_scope="thread")
+    assert thread_monitor.calculate_call_energy_uj(
+        start, end, 50000.0
+    ) == pytest.approx(1000.0)

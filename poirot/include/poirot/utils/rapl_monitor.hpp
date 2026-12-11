@@ -41,8 +41,10 @@ struct EnergySnapshot {
   double energy_uj = 0.0;
   /// @brief Accumulated package-domain energy in microjoules.
   double package_energy_uj = 0.0;
-  /// @brief Cumulative system busy CPU time in microseconds.
+  /// @brief Cumulative busy time of the thread's CPU in microseconds.
   double busy_us = 0.0;
+  /// @brief Cumulative busy time across all CPUs in microseconds.
+  double package_busy_us = 0.0;
   /// @brief Steady-clock timestamp in microseconds.
   int64_t time_us = 0;
   /// @brief False when RAPL is unavailable or unreadable.
@@ -205,7 +207,8 @@ public:
    * @param rapl_root Directory containing the powercap domain entries.
    */
   explicit RaplMonitor(std::string rapl_root = RAPL_PATH,
-                       std::string cpu_root = "/sys/devices/system/cpu");
+                       std::string cpu_root = "/sys/devices/system/cpu",
+                       std::string energy_scope = "");
 
   /**
    * @brief Return the preferred RAPL domain present in the map.
@@ -310,6 +313,11 @@ public:
   double read_selected_energy_uj();
 
   /**
+   * @brief Return the active attribution scope.
+   */
+  const std::string &energy_scope() const;
+
+  /**
    * @brief Return the learned idle energy rate in uJ per wall microsecond.
    */
   double idle_rate_uj_per_us() const;
@@ -402,8 +410,8 @@ private:
   double last_dynamic_energy_uj_ = 0.0;
   /// @brief Per-CPU topology cache: socket, core type, SMT, timestamp.
   std::map<int, std::tuple<int, int, bool, int64_t>> topology_cache_;
-  /// @brief Per-CPU busy-time cache: timestamp, busy microseconds.
-  std::map<int, std::pair<int64_t, double>> busy_cache_;
+  /// @brief Per-CPU busy-time cache: timestamp, CPU busy, package busy.
+  std::map<int, std::tuple<int64_t, double, double>> busy_cache_;
   /// @brief Cached package total: timestamp, microjoules.
   std::pair<int64_t, double> package_cache_{0, 0.0};
 
@@ -434,7 +442,7 @@ private:
    * @brief Read system busy time from /proc/stat; caller holds rapl_mutex_.
    * @return Cumulative busy time in microseconds, or 0.0 on failure.
    */
-  double read_system_busy_us_locked(int cpu_id = -1);
+  std::pair<double, double> read_busy_us_locked(int cpu_id = -1);
 
   /// @brief Mutex for thread-safe RAPL readings
   mutable std::mutex rapl_mutex_;
@@ -442,6 +450,8 @@ private:
   std::string rapl_root_;
   /// @brief Root of the CPU topology tree.
   std::string cpu_root_;
+  /// @brief Attribution scope: package (default) or thread.
+  std::string energy_scope_;
   /// @brief Package ids in discovery order.
   std::vector<int> package_ids_;
   /// @brief Highest cpuinfo_max_freq across CPUs (kHz).

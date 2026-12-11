@@ -137,6 +137,7 @@ TEST(RaplMonitorTest, CalculateCallEnergyUsesIntervalPath) {
   poirot::utils::EnergySnapshot end;
   end.energy_uj = 1000.0;
   end.busy_us = 100000.0;
+  end.package_busy_us = 100000.0;
   end.valid = true;
   EXPECT_DOUBLE_EQ(monitor.calculate_call_energy_uj(start, end, 50000.0),
                    500.0);
@@ -275,6 +276,7 @@ TEST(RaplMonitorTest, CalculateCallEnergySubtractsIdleRate) {
   poirot::utils::EnergySnapshot end;
   end.energy_uj = 1000.0;
   end.busy_us = 100000.0;
+  end.package_busy_us = 100000.0;
   end.time_us = 100000;
   end.valid = true;
 
@@ -463,4 +465,23 @@ TEST(RateWindowTest, WaitsForMinimumEnergy) {
   EXPECT_DOUBLE_EQ(window.rate_uj_per_busy_us, 0.0);
   window.update(500000, 1150.0, 5000.0, 250000, 0.0, 100.0);
   EXPECT_DOUBLE_EQ(window.rate_uj_per_busy_us, 150.0 / 4000.0);
+}
+
+TEST(RaplMonitorTest, EnergyScopeUsesPackageBusy) {
+  poirot::utils::EnergySnapshot start;
+  start.valid = true;
+  poirot::utils::EnergySnapshot end;
+  end.energy_uj = 1000.0;
+  end.busy_us = 50000.0;
+  end.package_busy_us = 200000.0;
+  end.valid = true;
+
+  RaplMonitor package_monitor("/tmp/poirot-no-rapl", "/tmp/no-cpus",
+                              "package");
+  EXPECT_DOUBLE_EQ(
+      package_monitor.calculate_call_energy_uj(start, end, 50000.0), 250.0);
+
+  RaplMonitor thread_monitor("/tmp/poirot-no-rapl", "/tmp/no-cpus", "thread");
+  EXPECT_DOUBLE_EQ(
+      thread_monitor.calculate_call_energy_uj(start, end, 50000.0), 1000.0);
 }

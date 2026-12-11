@@ -542,6 +542,9 @@ void Poirot::stop_profiling() {
           combined_dynamic_energy_uj)) {
     high_flags |= 32;
   }
+  if (this->rapl_monitor_.energy_scope() == "package") {
+    high_flags |= 64;
+  }
   call.data.energy_quality_flags_high = high_flags;
 
   call.data.total_energy_uj = total_energy_uj;

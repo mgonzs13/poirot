@@ -151,6 +151,7 @@ Optional reduced-cost modes in the C++ implementation:
 - `POIROT_RT_SAFE=1` makes the async publish queue non-blocking (best effort, not hard real-time).
 - `POIROT_QOS_DEPTH=<n>` and `POIROT_QOS_RELIABLE=0|1` override the publisher QoS.
 - `POIROT_MAX_FUNCTIONS=<n>` bounds the Python statistics map (default 1000).
+- `POIROT_ENERGY_SCOPE=package|thread` selects the attribution denominator (default `package`).
 - `POIROT_CO2_CACHE=<path>` and `POIROT_CO2_MAX_AGE_S=<s>` control the CO2 factor cache.
 
 Background RAPL sampling and slow-metric stride are not part of the current implementation. They were evaluated and removed because they reduce per-call energy or resource resolution.

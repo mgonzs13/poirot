@@ -36,8 +36,14 @@ namespace utils {
 
 namespace fs = std::filesystem;
 
-RaplMonitor::RaplMonitor(std::string rapl_root, std::string cpu_root)
+RaplMonitor::RaplMonitor(std::string rapl_root, std::string cpu_root,
+                         std::string energy_scope)
     : rapl_root_(std::move(rapl_root)), cpu_root_(std::move(cpu_root)) {
+  const char *scope_env = std::getenv("POIROT_ENERGY_SCOPE");
+  const std::string scope =
+      !energy_scope.empty() ? energy_scope
+                            : (scope_env != nullptr ? scope_env : "package");
+  this->energy_scope_ = scope == "thread" ? "thread" : "package";
   this->cpu_count_ = static_cast<int>(sysconf(_SC_NPROCESSORS_ONLN));
   if (this->cpu_count_ < 1) {
     this->cpu_count_ = 1;
@@ -469,32 +475,36 @@ double RaplMonitor::read_selected_energy_uj() {
   return this->read_domain_uj_locked(this->selected_domain_);
 }
 
+const std::string &RaplMonitor::energy_scope() const {
+  return this->energy_scope_;
+}
+
 double RaplMonitor::idle_rate_uj_per_us() const {
   std::lock_guard<std::mutex> lock(this->rapl_mutex_);
   return this->idle_window_.rate_uj_per_us;
 }
 
-double RaplMonitor::read_system_busy_us_locked(int cpu_id) {
+std::pair<double, double> RaplMonitor::read_busy_us_locked(int cpu_id) {
   const int64_t now_us =
       std::chrono::duration_cast<std::chrono::microseconds>(
           std::chrono::steady_clock::now().time_since_epoch())
           .count();
   auto cached = this->busy_cache_.find(cpu_id);
   if (cached != this->busy_cache_.end() &&
-      now_us - cached->second.first < BUSY_CACHE_US) {
-    return cached->second.second;
+      now_us - std::get<0>(cached->second) < BUSY_CACHE_US) {
+    return {std::get<1>(cached->second), std::get<2>(cached->second)};
   }
   if (this->stat_fd_ < 0) {
     this->stat_fd_ = this->open_stat_file();
   }
   if (this->stat_fd_ < 0) {
-    return 0.0;
+    return {0.0, 0.0};
   }
 
   char buffer[8192] = {0};
   const ssize_t bytes = pread(this->stat_fd_, buffer, sizeof(buffer) - 1, 0);
   if (bytes <= 0) {
-    return 0.0;
+    return {0.0, 0.0};
   }
 
   const long clk_tck = sysconf(_SC_CLK_TCK);
@@ -502,14 +512,20 @@ double RaplMonitor::read_system_busy_us_locked(int cpu_id) {
   std::string line;
   const std::string target =
       cpu_id >= 0 ? "cpu" + std::to_string(cpu_id) + " " : "cpu ";
+  double cpu_busy = 0.0;
   while (std::getline(stream, line)) {
     if (line.rfind(target, 0) == 0) {
-      const double busy = this->parse_proc_stat_line_busy_us(line, clk_tck);
-      this->busy_cache_[cpu_id] = {now_us, busy};
-      return busy;
+      cpu_busy = this->parse_proc_stat_line_busy_us(line, clk_tck);
+      break;
     }
   }
-  return 0.0;
+  std::istringstream package_stream(buffer);
+  std::string package_line;
+  std::getline(package_stream, package_line);
+  const double package_busy =
+      this->parse_proc_stat_busy_us(package_line, clk_tck);
+  this->busy_cache_[cpu_id] = {now_us, cpu_busy, package_busy};
+  return {cpu_busy, package_busy};
 }
 
 namespace {
@@ -558,7 +574,9 @@ EnergySnapshot RaplMonitor::read_snapshot() {
   EnergySnapshot snapshot;
   snapshot.energy_uj = std::max(0.0, energy_uj);
   snapshot.package_energy_uj = std::max(0.0, package_uj);
-  snapshot.busy_us = this->read_system_busy_us_locked(cpu_id);
+  const auto busy = this->read_busy_us_locked(cpu_id);
+  snapshot.busy_us = busy.first;
+  snapshot.package_busy_us = busy.second;
   snapshot.socket_energy_uj = std::max(0.0, socket_energy_uj);
   snapshot.socket_valid = socket_energy_uj >= 0.0;
   snapshot.time_us = now_us;
@@ -575,6 +593,9 @@ EnergySnapshot RaplMonitor::read_snapshot() {
 
   const double attribution_energy_uj =
       snapshot.socket_valid ? snapshot.socket_energy_uj : snapshot.energy_uj;
+  const double attribution_busy_us =
+      this->energy_scope_ == "package" ? snapshot.package_busy_us
+                                       : snapshot.busy_us;
   if (snapshot.valid) {
     this->idle_window_.update(
         now_us, attribution_energy_uj, snapshot.busy_us, RATE_WINDOW_US,
@@ -597,7 +618,10 @@ double RaplMonitor::calculate_call_energy_uj(const EnergySnapshot &start,
   }
 
   const double delta_energy_uj = end.energy_uj - start.energy_uj;
-  const double delta_busy_us = end.busy_us - start.busy_us;
+  const double delta_busy_us =
+      this->energy_scope_ == "package"
+          ? end.package_busy_us - start.package_busy_us
+          : end.busy_us - start.busy_us;
   const int64_t delta_wall_us = std::max<int64_t>(0, end.time_us - start.time_us);
 
   std::lock_guard<std::mutex> lock(this->rapl_mutex_);

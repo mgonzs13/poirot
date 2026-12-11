@@ -21,7 +21,7 @@ On a multi-package host, totals are summed across packages. Attribution uses the
 
 ## Idle-subtracted dynamic energy
 
-RAPL package/core counters include static and leakage power. POIROT learns an idle energy rate from windows in which the *profiled process* used little CPU, so a single busy core on a small host does not block calibration. It subtracts the learned baseline before attributing a call:
+RAPL package/core counters include static and leakage power. POIROT learns an idle energy rate from windows in which the _profiled process_ used little CPU, so a single busy core on a small host does not block calibration. It subtracts the learned baseline before attributing a call:
 
 ```text
 dynamic_energy = max(0, measured_delta - idle_rate * delta_wall_time)
@@ -48,16 +48,17 @@ For short calls, the 250 ms fallback rate is also idle-subtracted. A call below 
 
 The high byte (`energy_quality_flags_high`) carries the remaining caveats:
 
-| Flag | Value | Meaning |
-|---|---:|---|
-| `QUALITY_GPU_WINDOW` | 1 | The GPU energy read covers a longer window than the call. |
-| `QUALITY_PACKAGE_FALLBACK` | 2 | The package-domain total was unavailable; the selected domain was used. |
-| `QUALITY_SOCKET_FALLBACK` | 4 | Per-socket attribution was not possible; the summed total was used. |
-| `QUALITY_HYBRID_CORE` | 8 | The call ran on an E-core. |
-| `QUALITY_SMT` | 16 | The CPU has SMT siblings enabled. |
-| `QUALITY_COUNTER_RESOLUTION` | 32 | The dynamic energy delta is below the useful counter resolution. |
+| Flag                         | Value | Meaning                                                                 |
+| ---------------------------- | ----: | ----------------------------------------------------------------------- |
+| `QUALITY_GPU_WINDOW`         |     1 | The GPU energy read covers a longer window than the call.               |
+| `QUALITY_PACKAGE_FALLBACK`   |     2 | The package-domain total was unavailable; the selected domain was used. |
+| `QUALITY_SOCKET_FALLBACK`    |     4 | Per-socket attribution was not possible; the summed total was used.     |
+| `QUALITY_HYBRID_CORE`        |     8 | The call ran on an E-core.                                              |
+| `QUALITY_SMT`                |    16 | The CPU has SMT siblings enabled.                                       |
+| `QUALITY_COUNTER_RESOLUTION` |    32 | The dynamic energy delta is below the useful counter resolution.        |
+| `QUALITY_PACKAGE_SCOPE`      |    64 | Attribution used the package-wide busy-time denominator.                |
 
-`busy_us` is the busy time of the CPU the thread ran on, not the aggregate `/proc/stat` `cpu` line. This is a better denominator for short calls but still inherits the 10 ms jiffy resolution.
+`busy_us` is the busy time of the CPU the thread ran on, and `package_busy_us` is the aggregate busy time across all CPUs. The default `POIROT_ENERGY_SCOPE=package` divides by `package_busy_us`, so shares across processes and threads on different cores sum to at most one. `POIROT_ENERGY_SCOPE=thread` keeps the per-CPU denominator for isolated single-core runs. The package-wide denominator is the correct default for multi-core and multi-process workloads; the per-thread mode over-allocates when several cores are active.
 
 Because the denominator is per-CPU, the first-order P-core/E-core power difference is already carried by the rate measured on that CPU. POIROT therefore reports `QUALITY_HYBRID_CORE` and `QUALITY_SMT` as diagnostics rather than applying a separate calibrated weight. A calibrated P/E/SMT weight model remains future work.
 

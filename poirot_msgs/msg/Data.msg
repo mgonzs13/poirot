@@ -36,6 +36,7 @@ uint8 QUALITY_SOCKET_FALLBACK=4
 uint8 QUALITY_HYBRID_CORE=8
 uint8 QUALITY_SMT=16
 uint8 QUALITY_COUNTER_RESOLUTION=32
+uint8 QUALITY_PACKAGE_SCOPE=64
 
 int32 cpu_id                          # CPU the thread ran on at the call boundary
 float64 cpu_freq_mhz                  # Effective CPU frequency during the call
