@@ -79,6 +79,8 @@ Poirot::Poirot()
   this->profiling_data_publisher_ =
       this->poirot_node_->create_publisher<poirot_msgs::msg::ProfilingData>(
           "poirot/data", qos);
+  const char *rt_safe = std::getenv("POIROT_RT_SAFE");
+  this->rt_safe_publish_ = rt_safe != nullptr && std::atoi(rt_safe) != 0;
   const char *async_publish = std::getenv("POIROT_PUBLISH_ASYNC");
   if (async_publish != nullptr && std::atoi(async_publish) != 0) {
     this->async_publish_ = true;
@@ -688,7 +690,16 @@ void Poirot::publish_stats(poirot_msgs::msg::FunctionStats stats) {
   msg.dropped_messages = this->dropped_messages_.load();
 
   if (this->async_publish_) {
-    {
+    if (this->rt_safe_publish_) {
+      std::unique_lock<std::mutex> lock(this->publish_mutex_, std::try_to_lock);
+      if (!lock.owns_lock() || this->publish_queue_.size() >=
+                                   this->publish_queue_max_) {
+        this->dropped_messages_.fetch_add(1);
+        return;
+      }
+      this->publish_queue_.push_back(std::move(msg));
+      lock.unlock();
+    } else {
       std::lock_guard<std::mutex> lock(this->publish_mutex_);
       if (this->publish_queue_.size() >= this->publish_queue_max_) {
         this->dropped_messages_.fetch_add(1);
@@ -745,13 +756,21 @@ std::unique_ptr<Poirot> &instance_storage() {
   static std::unique_ptr<Poirot> profiler;
   return profiler;
 }
+
+pid_t &instance_pid() {
+  static pid_t pid = 0;
+  return pid;
+}
 } // namespace
 
 Poirot &Poirot::get_instance() {
   std::lock_guard<std::mutex> lock(instance_mutex());
   auto &profiler = instance_storage();
-  if (!profiler) {
+  const pid_t pid = getpid();
+  if (!profiler || instance_pid() != pid) {
+    profiler.reset();
     profiler = std::make_unique<Poirot>();
+    instance_pid() = pid;
   }
   return *profiler;
 }
@@ -763,4 +782,5 @@ uint64_t Poirot::dropped_messages() const {
 void Poirot::reset_instance() {
   std::lock_guard<std::mutex> lock(instance_mutex());
   instance_storage().reset();
+  instance_pid() = 0;
 }

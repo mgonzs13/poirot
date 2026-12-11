@@ -397,15 +397,17 @@ TEST(RaplMonitorTest, SocketAttributionUsesThreadPackage) {
       write(sub_dir / "max_energy_range_uj", "1000000000\n");
     }
   }
-  const int cpu = sched_getcpu();
-  if (cpu < 0) {
-    GTEST_SKIP() << "sched_getcpu unavailable";
+  const long online_cpus = sysconf(_SC_NPROCESSORS_ONLN);
+  if (online_cpus <= 0) {
+    GTEST_SKIP() << "online CPU count unavailable";
   }
   const fs::path cpu_root = root / "cpus";
-  const fs::path topology =
-      cpu_root / ("cpu" + std::to_string(cpu)) / "topology";
-  fs::create_directories(topology);
-  write(topology / "physical_package_id", "1\n");
+  for (long cpu = 0; cpu < online_cpus; ++cpu) {
+    const fs::path topology =
+        cpu_root / ("cpu" + std::to_string(cpu)) / "topology";
+    fs::create_directories(topology);
+    write(topology / "physical_package_id", "1\n");
+  }
 
   RaplMonitor monitor(root.string(), cpu_root.string());
   auto snapshot = monitor.read_snapshot();

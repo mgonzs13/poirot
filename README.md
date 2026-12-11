@@ -146,6 +146,12 @@ Optional reduced-cost modes in the C++ implementation:
 - `POIROT_DISABLE_GPU=1` disables GPU monitoring. This is also honored by the Python implementation.
 - `POIROT_DISABLE_ENERGY=1` disables RAPL and reports energy and CO2 as zero.
 - `POIROT_TIMING_ONLY=1` reports only wall time and CPU time; memory, I/O, context switches, energy, CO2, and GPU are zero.
+- `POIROT_GPU_SAMPLER_HZ=<hz>` moves GPU sampling to a background thread (Python and C++).
+- `POIROT_PUBLISH_ASYNC=1` publishes from a queue; `POIROT_PUBLISH_QUEUE=<n>` sets its depth.
+- `POIROT_RT_SAFE=1` makes the async publish queue non-blocking (best effort, not hard real-time).
+- `POIROT_QOS_DEPTH=<n>` and `POIROT_QOS_RELIABLE=0|1` override the publisher QoS.
+- `POIROT_MAX_FUNCTIONS=<n>` bounds the Python statistics map (default 1000).
+- `POIROT_CO2_CACHE=<path>` and `POIROT_CO2_MAX_AGE_S=<s>` control the CO2 factor cache.
 
 Background RAPL sampling and slow-metric stride are not part of the current implementation. They were evaluated and removed because they reduce per-call energy or resource resolution.
 
@@ -346,4 +352,6 @@ ros2 run poirot_demos demo_node
 ros2 run poirot_recorder poirot_recorder_node --ros-args -p csv_file_path:=/tmp/profiling_data.csv
 ```
 
-The CSV file will contain comprehensive profiling data including timestamps, function names, call counts, timing metrics, memory usage, I/O statistics, energy consumption, CO2 emissions and system information.
+The CSV file will contain comprehensive profiling data including timestamps, function names, call counts, timing metrics, memory usage, I/O statistics, energy consumption, CO2 emissions and system information. The first column is `schema_version`; see `docs/schema-policy.md`.
+
+Recorder parameters: `qos_depth` (default 10), `qos_reliable` (default true), `max_file_bytes` (0 = unlimited), `flush_interval_rows` (default 100), and `max_rotated_files` (0 = unlimited). Rotation writes numbered `.1`, `.2`, ... files.

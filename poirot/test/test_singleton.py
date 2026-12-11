@@ -40,3 +40,29 @@ def test_reset_stops_async_publisher(monkeypatch):
     finally:
         Poirot.reset_instance()
         rclpy.shutdown()
+
+
+def test_async_publisher_drops_when_queue_is_full(monkeypatch):
+    import time
+
+    from poirot_msgs.msg import FunctionStats
+
+    monkeypatch.setenv("POIROT_PUBLISH_ASYNC", "1")
+    monkeypatch.setenv("POIROT_PUBLISH_QUEUE", "1")
+    rclpy.init()
+    try:
+        profiler = Poirot()
+        original_publish = profiler._publisher.publish
+
+        def slow_publish(msg):
+            time.sleep(0.1)
+            original_publish(msg)
+
+        profiler._publisher.publish = slow_publish
+        for _ in range(10):
+            profiler._publish_stats(FunctionStats())
+        assert profiler.dropped_messages > 0
+        profiler.shutdown()
+    finally:
+        Poirot.reset_instance()
+        rclpy.shutdown()

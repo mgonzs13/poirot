@@ -29,6 +29,7 @@ PoirotRecorderNode::PoirotRecorderNode()
   this->declare_parameter<bool>("qos_reliable", true);
   this->declare_parameter<int64_t>("max_file_bytes", 0);
   this->declare_parameter<int>("flush_interval_rows", 100);
+  this->declare_parameter<int>("max_rotated_files", 0);
 
   // Get the CSV file path
   this->csv_file_path_ = this->get_parameter("csv_file_path").as_string();
@@ -40,6 +41,9 @@ PoirotRecorderNode::PoirotRecorderNode()
   const int flush_interval = this->get_parameter("flush_interval_rows").as_int();
   this->flush_interval_rows_ =
       flush_interval > 0 ? static_cast<size_t>(flush_interval) : 1;
+  const int max_rotated = this->get_parameter("max_rotated_files").as_int();
+  this->max_rotated_files_ =
+      max_rotated > 0 ? static_cast<size_t>(max_rotated) : 0;
 
   // Create parent directories if they don't exist
   std::filesystem::path file_path(this->csv_file_path_);
@@ -100,7 +104,7 @@ void PoirotRecorderNode::write_csv_header() {
       << "cpu_energy_exclusive_uj,cpu_energy_domain,cpu_id,"
       << "cpu_freq_mhz,cpu_cycles,energy_quality_flags,"
       << "gpu_mem_kb,gpu_energy_uj,gpu_utilization_percent,"
-      << "total_energy_uj,co2_ug,gpu_window_us,energy_quality_flags_high\n";
+      << "total_energy_uj,co2_ug,gpu_window_us,energy_quality_flags_high,dropped_messages\n";
 }
 
 void PoirotRecorderNode::rotate_csv() {
@@ -113,6 +117,14 @@ void PoirotRecorderNode::rotate_csv() {
       this->csv_file_path_,
       this->csv_file_path_ + "." + std::to_string(this->rotation_index_),
       error);
+  if (this->max_rotated_files_ > 0 &&
+      this->rotation_index_ > this->max_rotated_files_) {
+    std::error_code remove_error;
+    std::filesystem::remove(
+        this->csv_file_path_ + "." +
+            std::to_string(this->rotation_index_ - this->max_rotated_files_),
+        remove_error);
+  }
   this->csv_file_.open(this->csv_file_path_, std::ios::out | std::ios::trunc);
   if (this->csv_file_.is_open()) {
     this->write_csv_header();
@@ -202,7 +214,7 @@ void PoirotRecorderNode::data_callback(
                   << msg->function.call.data.gpu_window_us << ","
                   << static_cast<int>(
                          msg->function.call.data.energy_quality_flags_high)
-                  << "\n";
+                  << "," << msg->dropped_messages << "\n";
 
   if (this->flush_interval_rows_ <= 1 ||
       this->record_count_ % this->flush_interval_rows_ == 0) {

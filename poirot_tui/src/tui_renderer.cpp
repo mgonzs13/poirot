@@ -235,7 +235,8 @@ void TuiRenderer::render_table_view(const DataManager &data_manager) {
                                  {"Enrg(uJ)", 16, SortColumn::ENERGY},
                                  {"CO2(ug)", 15, SortColumn::CO2},
                                  {"Freq(MHz)", 12, SortColumn::CPU_FREQ},
-                                 {"Q", 5, SortColumn::QUALITY}};
+                                 {"Q", 5, SortColumn::QUALITY},
+                                 {"QH", 5, SortColumn::QUALITY_HIGH}};
 
   // Calculate total table width
   int total_table_width = 0;
@@ -485,6 +486,16 @@ void TuiRenderer::render_table_view(const DataManager &data_manager) {
       mvprintw(row_y, print_x, "%-*u",
                std::min(columns[15].width, this->terminal_width_ - print_x),
                static_cast<unsigned>(row.energy_quality_flags));
+    }
+
+    x += columns[15].width;
+
+    // High-byte quality flags
+    if (x < this->terminal_width_ && x + columns[16].width > 0) {
+      int print_x = std::max(0, x);
+      mvprintw(row_y, print_x, "%-*u",
+               std::min(columns[16].width, this->terminal_width_ - print_x),
+               static_cast<unsigned>(row.energy_quality_flags_high));
     }
 
     if (i == this->selected_row_) {
@@ -1556,6 +1567,8 @@ std::string TuiRenderer::get_column_name(SortColumn col) const {
     return "CPU Frequency";
   case SortColumn::QUALITY:
     return "Quality Flags";
+  case SortColumn::QUALITY_HIGH:
+    return "High Quality Flags";
   default:
     return "Unknown";
   }

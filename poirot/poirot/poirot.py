@@ -114,6 +114,9 @@ class Poirot:
         # Statistics storage
         self._statistics: Dict[str, FunctionStats] = {}
         self._statistics_lock = threading.RLock()
+        self._max_functions = max(
+            1, int(os.environ.get("POIROT_MAX_FUNCTIONS", "1000"))
+        )
 
         # Process metadata is refreshed every 100 calls, not on every call.
         self._process_data_counter = 0
@@ -594,6 +597,11 @@ class Poirot:
         )
 
         with self._statistics_lock:
+            if (
+                ctx.function_name not in self._statistics
+                and len(self._statistics) >= self._max_functions
+            ):
+                self._statistics.pop(next(iter(self._statistics)))
             if ctx.function_name not in self._statistics:
                 self._statistics[ctx.function_name] = FunctionStats()
             stats = self._statistics[ctx.function_name]

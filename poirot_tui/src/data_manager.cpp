@@ -52,12 +52,20 @@ void DataManager::process_profiling_data(
       msg->function.call.data.cpu_energy_exclusive_uj;
   row.cpu_freq_mhz = msg->function.call.data.cpu_freq_mhz;
   row.energy_quality_flags = msg->function.call.data.energy_quality_flags;
+  row.energy_quality_flags_high =
+      msg->function.call.data.energy_quality_flags_high;
   row.gpu_energy_uj = msg->function.call.data.gpu_energy_uj;
   row.energy_uj = msg->function.call.data.total_energy_uj;
   row.co2_ug = msg->function.call.data.co2_ug;
   row.last_update_time = relative_time;
 
   std::string key = row.get_key();
+  if (this->function_rows_.find(key) == this->function_rows_.end() &&
+      this->function_rows_.size() >= MAX_FUNCTIONS) {
+    auto victim = this->function_rows_.begin();
+    this->function_history_.erase(victim->first);
+    this->function_rows_.erase(victim);
+  }
   this->function_rows_[key] = row;
   this->sorted_rows_valid_ = false;
 
@@ -76,6 +84,8 @@ void DataManager::process_profiling_data(
       msg->function.call.data.cpu_energy_exclusive_uj;
   dp.cpu_freq_mhz = msg->function.call.data.cpu_freq_mhz;
   dp.energy_quality_flags = msg->function.call.data.energy_quality_flags;
+  dp.energy_quality_flags_high =
+      msg->function.call.data.energy_quality_flags_high;
   dp.gpu_energy_uj = msg->function.call.data.gpu_energy_uj;
   dp.energy_uj = msg->function.call.data.total_energy_uj;
   dp.co2_ug = msg->function.call.data.co2_ug;
@@ -156,6 +166,9 @@ std::vector<FunctionRow> DataManager::get_sorted_rows(SortColumn column,
       break;
     case SortColumn::QUALITY:
       result = a.energy_quality_flags < b.energy_quality_flags;
+      break;
+    case SortColumn::QUALITY_HIGH:
+      result = a.energy_quality_flags_high < b.energy_quality_flags_high;
       break;
     }
     return ascending ? result : !result;

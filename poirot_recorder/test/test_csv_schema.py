@@ -73,3 +73,63 @@ def test_recorder_supports_backpressure_controls():
     source = _source()
     for token in ["qos_depth", "qos_reliable", "max_file_bytes", "rotate_csv"]:
         assert token in source
+
+
+def test_csv_rotation(tmp_path):
+    import shutil
+    import subprocess
+    import time
+
+    import pytest
+
+    if shutil.which("ros2") is None:
+        pytest.skip("ros2 CLI unavailable")
+    rclpy = pytest.importorskip("rclpy")
+    from poirot_msgs.msg import ProfilingData
+
+    csv_path = tmp_path / "rotation.csv"
+    process = subprocess.Popen(
+        [
+            "ros2",
+            "run",
+            "poirot_recorder",
+            "poirot_recorder_node",
+            "--ros-args",
+            "-p",
+            f"csv_file_path:={csv_path}",
+            "-p",
+            "max_file_bytes:=1200",
+            "-p",
+            "flush_interval_rows:=1",
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    node = None
+    try:
+        rclpy.init()
+        node = rclpy.create_node("csv_rotation_test")
+        publisher = node.create_publisher(ProfilingData, "/poirot/data", 10)
+        time.sleep(1.0)
+
+        message = ProfilingData()
+        message.schema_version = ProfilingData.SCHEMA_VERSION
+        message.function.name = "x" * 256
+        message.function.file = "y" * 256
+        for _ in range(20):
+            publisher.publish(message)
+            rclpy.spin_once(node, timeout_sec=0.01)
+            time.sleep(0.02)
+        time.sleep(0.5)
+    finally:
+        if node is not None:
+            node.destroy_node()
+        if rclpy.ok():
+            rclpy.shutdown()
+        process.terminate()
+        try:
+            process.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            process.kill()
+
+    assert (tmp_path / "rotation.csv.1").exists()

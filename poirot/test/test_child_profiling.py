@@ -130,3 +130,18 @@ def test_timing_only_skips_slow_metrics(monkeypatch):
         assert data.cpu_energy_uj == 0.0
     finally:
         rclpy.shutdown()
+
+
+def test_statistics_map_is_bounded():
+    rclpy.init()
+    try:
+        profiler = Poirot()
+        profiler._max_functions = 1
+        profiler.start_profiling("bounded_a", __file__, 0)
+        profiler.stop_profiling()
+        profiler.start_profiling("bounded_b", __file__, 0)
+        profiler.stop_profiling()
+        assert len(profiler._statistics) == 1
+        assert "bounded_b" in profiler._statistics
+    finally:
+        rclpy.shutdown()

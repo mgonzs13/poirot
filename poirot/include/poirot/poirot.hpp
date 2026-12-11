@@ -248,6 +248,7 @@ private:
   std::thread gpu_sampler_thread_;
   std::atomic<bool> gpu_sampler_running_{false};
   bool async_publish_ = false;
+  bool rt_safe_publish_ = false;
   size_t publish_queue_max_ = 1000;
   std::deque<poirot_msgs::msg::ProfilingData> publish_queue_;
   std::mutex publish_mutex_;

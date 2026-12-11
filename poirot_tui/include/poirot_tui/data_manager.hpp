@@ -45,6 +45,7 @@ struct DataPoint {
   double cpu_energy_exclusive_uj = 0.0;
   double cpu_freq_mhz = 0.0;
   uint8_t energy_quality_flags = 0;
+  uint8_t energy_quality_flags_high = 0;
   double gpu_energy_uj = 0.0;
   double energy_uj = 0.0;
   double co2_ug = 0.0;
@@ -68,6 +69,7 @@ struct FunctionRow {
   double cpu_energy_exclusive_uj = 0.0;
   double cpu_freq_mhz = 0.0;
   uint8_t energy_quality_flags = 0;
+  uint8_t energy_quality_flags_high = 0;
   double gpu_energy_uj = 0.0;
   double energy_uj = 0.0;
   double co2_ug = 0.0;
@@ -98,7 +100,8 @@ enum class SortColumn {
   ENERGY,
   CO2,
   CPU_FREQ,
-  QUALITY
+  QUALITY,
+  QUALITY_HIGH
 };
 
 /**
@@ -117,7 +120,8 @@ enum class GraphDataType {
   ENERGY,
   CO2,
   CPU_FREQ,
-  QUALITY
+  QUALITY,
+  QUALITY_HIGH
 };
 
 /**
@@ -128,6 +132,7 @@ class DataManager {
 public:
   /// @brief Maximum number of historical data points to store per function
   static constexpr size_t MAX_HISTORY_SIZE = 1000;
+  static constexpr size_t MAX_FUNCTIONS = 1000;
 
   /**
    * @brief Constructor for DataManager
