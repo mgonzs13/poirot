@@ -30,20 +30,29 @@ class IoBytes:
     write_bytes: int = 0
 
 
+_SCHED_GETCPU_FUNCTION = None
+_SCHED_GETCPU_RESOLVED = False
+
+
 def sched_getcpu() -> int:
-    """Return the current CPU, using libc when os.sched_getcpu is absent."""
+    """Return the current CPU, using a cached libc fallback if needed."""
+    global _SCHED_GETCPU_FUNCTION, _SCHED_GETCPU_RESOLVED
     try:
         return int(os.sched_getcpu())
     except (AttributeError, OSError):
         pass
-    try:
-        libc = ctypes.CDLL(None)
-        function = libc.sched_getcpu
-        function.restype = ctypes.c_int
-        cpu = int(function())
-        return cpu if cpu >= 0 else -1
-    except (AttributeError, OSError, ValueError):
+    if not _SCHED_GETCPU_RESOLVED:
+        _SCHED_GETCPU_RESOLVED = True
+        try:
+            function = ctypes.CDLL(None).sched_getcpu
+            function.restype = ctypes.c_int
+            _SCHED_GETCPU_FUNCTION = function
+        except (AttributeError, OSError, ValueError):
+            _SCHED_GETCPU_FUNCTION = None
+    if _SCHED_GETCPU_FUNCTION is None:
         return -1
+    cpu = int(_SCHED_GETCPU_FUNCTION())
+    return cpu if cpu >= 0 else -1
 
 
 @dataclass

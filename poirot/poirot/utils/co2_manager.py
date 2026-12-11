@@ -14,6 +14,7 @@
 
 import os
 import json
+import time
 import csv
 import threading
 import urllib.request
@@ -81,9 +82,14 @@ class Co2Manager:
         try:
             with open(self._cache_path(), "r") as handle:
                 data = json.load(handle)
+            max_age = float(
+                os.environ.get("POIROT_CO2_MAX_AGE_S", str(30 * 24 * 3600))
+            )
+            timestamp = float(data.get("timestamp", 0.0))
             if (
                 data.get("country_code") == country
                 and float(data.get("co2_factor_kg_per_kwh", 0.0)) > 0.0
+                and time.time() - timestamp <= max_age
             ):
                 return Co2Info(
                     country_code=country,
@@ -99,15 +105,18 @@ class Co2Manager:
         try:
             path = self._cache_path()
             os.makedirs(os.path.dirname(path), exist_ok=True)
-            with open(path, "w") as handle:
+            temporary = f"{path}.tmp"
+            with open(temporary, "w") as handle:
                 json.dump(
                     {
                         "country_code": info.country_code,
                         "co2_factor_kg_per_kwh": info.co2_factor_kg_per_kwh,
                         "date": info.date,
+                        "timestamp": time.time(),
                     },
                     handle,
                 )
+            os.replace(temporary, path)
         except OSError:
             pass
 

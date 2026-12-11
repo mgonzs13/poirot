@@ -67,8 +67,11 @@ Co2Info Co2Manager::load_cached_factor(const std::string &country_code) {
   std::string stored_country;
   std::string stored_factor;
   std::string stored_date;
+  std::string stored_timestamp;
   if (!std::getline(input, stored_country) ||
-      !std::getline(input, stored_factor) || !std::getline(input, stored_date)) {
+      !std::getline(input, stored_factor) ||
+      !std::getline(input, stored_date) ||
+      !std::getline(input, stored_timestamp)) {
     return info;
   }
   if (stored_country != country_code) {
@@ -76,6 +79,13 @@ Co2Info Co2Manager::load_cached_factor(const std::string &country_code) {
   }
   try {
     const double factor = std::stod(stored_factor);
+    const double timestamp = std::stod(stored_timestamp);
+    const char *max_age_env = std::getenv("POIROT_CO2_MAX_AGE_S");
+    const double max_age =
+        max_age_env != nullptr ? std::stod(max_age_env) : 30.0 * 24.0 * 3600.0;
+    if (std::time(nullptr) - timestamp > max_age) {
+      return info;
+    }
     if (factor > 0.0) {
       info.country_code = country_code;
       info.co2_factor_kg_per_kwh = factor;
@@ -93,11 +103,16 @@ void Co2Manager::store_cached_factor(const Co2Info &info) {
     if (path.has_parent_path()) {
       std::filesystem::create_directories(path.parent_path());
     }
-    std::ofstream output(path, std::ios::out | std::ios::trunc);
+    const std::filesystem::path temporary = path.string() + ".tmp";
+    std::ofstream output(temporary, std::ios::out | std::ios::trunc);
     if (output.is_open()) {
       output << info.country_code << "\n"
              << info.co2_factor_kg_per_kwh << "\n"
-             << info.date << "\n";
+             << info.date << "\n"
+             << std::time(nullptr) << "\n";
+      output.close();
+      std::error_code error;
+      std::filesystem::rename(temporary, path, error);
     }
   } catch (const std::exception &) {
   }

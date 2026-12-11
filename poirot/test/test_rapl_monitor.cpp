@@ -425,3 +425,40 @@ TEST(RaplMonitorTest, EnergyResolutionFlag) {
   EXPECT_TRUE(RaplMonitor::energy_resolution_ok(150.0));
   EXPECT_FALSE(RaplMonitor::energy_resolution_ok(50.0));
 }
+
+TEST(RaplMonitorTest, ShortCallPackageDeltaIsNotCached) {
+  namespace fs = std::filesystem;
+  const fs::path root =
+      fs::temp_directory_path() /
+      ("poirot-package-delta-" + std::to_string(getpid()));
+  fs::remove_all(root);
+  auto write = [](const fs::path &path, const std::string &text) {
+    std::ofstream out(path);
+    out << text;
+  };
+  fs::create_directories(root / "intel-rapl:0");
+  fs::create_directories(root / "intel-rapl:0:0");
+  write(root / "intel-rapl:0" / "name", "package-0\n");
+  write(root / "intel-rapl:0" / "energy_uj", "1000\n");
+  write(root / "intel-rapl:0" / "max_energy_range_uj", "1000000000\n");
+  write(root / "intel-rapl:0:0" / "name", "core\n");
+  write(root / "intel-rapl:0:0" / "energy_uj", "1000\n");
+  write(root / "intel-rapl:0:0" / "max_energy_range_uj", "1000000000\n");
+
+  RaplMonitor monitor(root.string());
+  monitor.read_snapshot();
+  write(root / "intel-rapl:0" / "energy_uj", "1100\n");
+  auto snapshot = monitor.read_snapshot();
+  EXPECT_DOUBLE_EQ(snapshot.package_energy_uj, 100.0);
+
+  fs::remove_all(root);
+}
+
+TEST(RateWindowTest, WaitsForMinimumEnergy) {
+  poirot::utils::RateWindow window;
+  window.update(0, 1000.0, 1000.0, 250000);
+  window.update(250000, 1050.0, 3000.0, 250000, 0.0, 100.0);
+  EXPECT_DOUBLE_EQ(window.rate_uj_per_busy_us, 0.0);
+  window.update(500000, 1150.0, 5000.0, 250000, 0.0, 100.0);
+  EXPECT_DOUBLE_EQ(window.rate_uj_per_busy_us, 150.0 / 4000.0);
+}

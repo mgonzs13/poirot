@@ -23,6 +23,7 @@ from poirot.utils.rapl_monitor import (
     EnergySnapshot,
     IdleWindow,
     RaplMonitor,
+    RateWindow,
 )
 
 
@@ -269,3 +270,34 @@ def test_socket_attribution_uses_thread_package(tmp_path, monkeypatch):
 def test_energy_resolution_flag():
     assert RaplMonitor.energy_resolution_ok(150.0) is True
     assert RaplMonitor.energy_resolution_ok(50.0) is False
+
+
+def test_short_call_package_delta_is_not_cached(tmp_path):
+    _fake_rapl(tmp_path, ["package-0", "core"])
+    monitor = RaplMonitor(str(tmp_path))
+    monitor.read_snapshot()
+    (tmp_path / "intel-rapl:0" / "energy_uj").write_text("1100\n")
+    snapshot = monitor.read_snapshot()
+    assert snapshot.package_energy_uj == pytest.approx(100.0)
+
+
+def test_rate_window_waits_for_minimum_energy():
+    window = RateWindow()
+    window.update(0, 1000.0, 1000.0, RATE_WINDOW_US)
+    window.update(250_000, 1050.0, 3000.0, RATE_WINDOW_US, 0.0, 100.0)
+    assert window.rate_uj_per_busy_us == 0.0
+    window.update(500_000, 1150.0, 5000.0, RATE_WINDOW_US, 0.0, 100.0)
+    assert window.rate_uj_per_busy_us == pytest.approx(150.0 / 4000.0)
+
+
+def test_topology_cache_is_reused(tmp_path, monkeypatch):
+    _fake_rapl(tmp_path, ["package-0", "core"])
+    cpu_root = tmp_path / "cpus"
+    topology = cpu_root / "cpu1" / "topology"
+    topology.mkdir(parents=True)
+    (topology / "physical_package_id").write_text("0\n")
+    monkeypatch.setattr(RaplMonitor, "_read_cpu_id", staticmethod(lambda: 1))
+    monitor = RaplMonitor(str(tmp_path), cpu_root=str(cpu_root))
+    monitor.read_snapshot()
+    monitor.read_snapshot()
+    assert monitor.topology_cache_size == 1

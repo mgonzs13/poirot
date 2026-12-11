@@ -223,6 +223,11 @@ private:
   double start_time_;
   /// @brief Flag to indicate if the first message has been processed
   bool first_message_;
+  /// @brief Cached sorted rows and their sort key.
+  mutable std::vector<FunctionRow> sorted_rows_cache_;
+  mutable bool sorted_rows_valid_ = false;
+  mutable SortColumn sorted_rows_column_ = SortColumn::PID;
+  mutable bool sorted_rows_ascending_ = true;
 };
 
 } // namespace poirot_tui

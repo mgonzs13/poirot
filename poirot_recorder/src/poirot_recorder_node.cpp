@@ -108,8 +108,11 @@ void PoirotRecorderNode::rotate_csv() {
     this->csv_file_.close();
   }
   std::error_code error;
-  std::filesystem::rename(this->csv_file_path_, this->csv_file_path_ + ".1",
-                          error);
+  ++this->rotation_index_;
+  std::filesystem::rename(
+      this->csv_file_path_,
+      this->csv_file_path_ + "." + std::to_string(this->rotation_index_),
+      error);
   this->csv_file_.open(this->csv_file_path_, std::ios::out | std::ios::trunc);
   if (this->csv_file_.is_open()) {
     this->write_csv_header();

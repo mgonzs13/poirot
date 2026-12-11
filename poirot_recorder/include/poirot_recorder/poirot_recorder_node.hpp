@@ -77,6 +77,8 @@ private:
   uint64_t max_file_bytes_ = 0;
   /// @brief Flush every N rows (1 = every row).
   size_t flush_interval_rows_ = 100;
+  /// @brief Next numbered rotation suffix.
+  size_t rotation_index_ = 0;
 };
 
 } // namespace poirot_recorder

@@ -27,3 +27,16 @@ def test_reset_instance_returns_a_new_object():
     finally:
         Poirot.reset_instance()
         rclpy.shutdown()
+
+
+def test_reset_stops_async_publisher(monkeypatch):
+    monkeypatch.setenv("POIROT_PUBLISH_ASYNC", "1")
+    rclpy.init()
+    try:
+        instance = Poirot.get_instance()
+        assert instance._publish_thread is not None
+        Poirot.reset_instance()
+        assert instance._publish_thread is None
+    finally:
+        Poirot.reset_instance()
+        rclpy.shutdown()

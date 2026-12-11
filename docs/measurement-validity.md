@@ -59,6 +59,10 @@ The high byte (`energy_quality_flags_high`) carries the remaining caveats:
 
 `busy_us` is the busy time of the CPU the thread ran on, not the aggregate `/proc/stat` `cpu` line. This is a better denominator for short calls but still inherits the 10 ms jiffy resolution.
 
+Because the denominator is per-CPU, the first-order P-core/E-core power difference is already carried by the rate measured on that CPU. POIROT therefore reports `QUALITY_HYBRID_CORE` and `QUALITY_SMT` as diagnostics rather than applying a separate calibrated weight. A calibrated P/E/SMT weight model remains future work.
+
+On multi-socket hosts, per-socket attribution is the primary path. When the start and end sockets differ or the CPU-to-package mapping is unavailable, POIROT falls back to the summed total and sets `QUALITY_SOCKET_FALLBACK`; that fallback uses global busy time and is explicitly a coarser result.
+
 ## When per-call energy is not valid
 
 - **External CPU load.** Other processes change the package energy and the busy-time denominator. Do not compare per-call energy across runs with different background load.
@@ -74,4 +78,6 @@ The high byte (`energy_quality_flags_high`) carries the remaining caveats:
 4. Report `cpu_freq_mhz`, `cpu_cycles`, and `cpu_energy_domain` with the result. Prefer cycles over CPU seconds when the frequency is not fixed.
 5. Keep the paired confidence interval and the quality flags; do not quote an absolute cost from one host as portable.
 
-The recorder writes `schema_version` as its first CSV column and supports `qos_depth`, `qos_reliable`, and `max_file_bytes` for backpressure and rotation. Publisher QoS can be overridden with `POIROT_QOS_DEPTH` and `POIROT_QOS_RELIABLE`.
+The recorder writes `schema_version` as its first CSV column and supports `qos_depth`, `qos_reliable`, `max_file_bytes`, and `flush_interval_rows` for backpressure and rotation. `flush_interval_rows=1` flushes every row and protects against data loss on a crash at the cost of a write syscall per call; the default 100 trades some crash durability for throughput. Rotation uses numbered suffixes (`.1`, `.2`, ...). Publisher QoS can be overridden with `POIROT_QOS_DEPTH` and `POIROT_QOS_RELIABLE`.
+
+Each `ProfilingData` message still carries the full `SystemInfo` and `ProcessInfo`. `POIROT_PUBLISH_ASYNC=1` moves that serialization off the callback path; it does not remove the per-message metadata cost. A separate latched metadata topic would remove it, but is not part of the current schema.

@@ -59,6 +59,7 @@ void DataManager::process_profiling_data(
 
   std::string key = row.get_key();
   this->function_rows_[key] = row;
+  this->sorted_rows_valid_ = false;
 
   // Add to history
   DataPoint dp;
@@ -91,6 +92,11 @@ void DataManager::process_profiling_data(
 std::vector<FunctionRow> DataManager::get_sorted_rows(SortColumn column,
                                                       bool ascending) const {
   std::lock_guard<std::mutex> lock(this->mutex_);
+
+  if (this->sorted_rows_valid_ && this->sorted_rows_column_ == column &&
+      this->sorted_rows_ascending_ == ascending) {
+    return this->sorted_rows_cache_;
+  }
 
   std::vector<FunctionRow> rows;
   rows.reserve(this->function_rows_.size());
@@ -156,6 +162,10 @@ std::vector<FunctionRow> DataManager::get_sorted_rows(SortColumn column,
   };
 
   std::sort(rows.begin(), rows.end(), compare);
+  this->sorted_rows_cache_ = rows;
+  this->sorted_rows_valid_ = true;
+  this->sorted_rows_column_ = column;
+  this->sorted_rows_ascending_ = ascending;
   return rows;
 }
 
@@ -216,6 +226,7 @@ std::set<std::string> DataManager::get_enabled_functions() const {
 void DataManager::clear() {
   std::lock_guard<std::mutex> lock(this->mutex_);
   this->function_rows_.clear();
+  this->sorted_rows_valid_ = false;
   this->function_history_.clear();
   this->enabled_functions_.clear();
   this->first_message_ = true;

@@ -38,6 +38,7 @@ QUALITY_OVERLAP = 128
 MIN_ENERGY_DELTA_UJ = 100.0
 BUSY_CACHE_US = 10_000
 PACKAGE_CACHE_US = 100_000
+TOPOLOGY_CACHE_US = 5_000_000
 
 
 @dataclass
@@ -165,6 +166,7 @@ class RateWindow:
         self.start_energy_uj = 0.0
         self.start_busy_us = 0.0
         self.start_time_us = 0
+        self.initialized = False
 
     def update(
         self,
@@ -173,9 +175,12 @@ class RateWindow:
         busy_us: float,
         window_us: int,
         idle_rate_uj_per_us: float = 0.0,
+        min_energy_uj: float = 0.0,
+        max_window_us: int = 1_000_000,
     ) -> None:
-        """Refresh the rate when the window has been open for window_us."""
-        if self.start_time_us == 0:
+        """Refresh the rate when enough energy has accumulated."""
+        if not self.initialized:
+            self.initialized = True
             self.start_time_us = now_us
             self.start_energy_uj = energy_uj
             self.start_busy_us = busy_us
@@ -191,6 +196,11 @@ class RateWindow:
             - idle_rate_uj_per_us * delta_wall_us
         )
         delta_busy_us = busy_us - self.start_busy_us
+        if (
+            delta_energy_uj < min_energy_uj
+            and now_us - self.start_time_us < max_window_us
+        ):
+            return
         if delta_energy_uj > 0.0 and delta_busy_us > 0.0:
             self.rate_uj_per_busy_us = delta_energy_uj / delta_busy_us
 
@@ -224,7 +234,7 @@ class RaplMonitor:
         self._rapl_root: str = rapl_root
         self._cpu_root: str = cpu_root
         self._package_ids: list[int] = []
-        self._topology_cache: dict[int, tuple[int, int, bool]] = {}
+        self._topology_cache: dict[int, tuple[int, int, bool, int]] = {}
         self._busy_cache: dict[int, tuple[int, float]] = {}
         self._package_cache: tuple[int, float] = (0, 0.0)
         # Domain name -> sysfs paths (one per package for core/package).
@@ -508,16 +518,18 @@ class RaplMonitor:
         """Return (socket, core_type, smt) for a CPU, cached once."""
         if cpu_id < 0:
             return (-1, -1, False)
+        now_us = time.monotonic_ns() // 1_000
         cached = self._topology_cache.get(cpu_id)
-        if cached is not None:
-            return cached
+        if cached is not None and now_us - cached[3] < TOPOLOGY_CACHE_US:
+            return (cached[0], cached[1], cached[2])
         topology = (
             self._socket_for_cpu(cpu_id),
             self._core_type(cpu_id),
             self._smt_enabled(cpu_id),
+            now_us,
         )
         self._topology_cache[cpu_id] = topology
-        return topology
+        return (topology[0], topology[1], topology[2])
 
     def _core_type(self, cpu_id: int) -> int:
         """Return the hybrid core type (1 = E-core, 2 = P-core), or -1."""
@@ -661,6 +673,11 @@ class RaplMonitor:
         return value, (now_us, value)
 
     @property
+    def topology_cache_size(self) -> int:
+        """Return the number of cached CPU topology entries."""
+        return len(self._topology_cache)
+
+    @property
     def idle_rate_uj_per_us(self) -> float:
         """Return the learned idle energy rate."""
         return self._idle_window.rate_uj_per_us
@@ -680,9 +697,7 @@ class RaplMonitor:
             socket_energy_uj = self._read_domain_for_socket_uj_locked(
                 self._selected_domain, socket_id
             )
-            package_uj, self._package_cache = self._cached_domain_sum_locked(
-                "package", self._package_cache, now_us
-            )
+            package_uj = self._read_domain_uj_locked("package")
             if package_uj < 0.0:
                 package_uj = energy_uj
 
@@ -725,6 +740,7 @@ class RaplMonitor:
                     snapshot.busy_us,
                     RATE_WINDOW_US,
                     self._idle_window.rate_uj_per_us,
+                    MIN_ENERGY_DELTA_UJ,
                 )
 
             return snapshot

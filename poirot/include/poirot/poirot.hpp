@@ -137,6 +137,11 @@ public:
   static void reset_instance();
 
   /**
+   * @brief Return the number of messages dropped by the async publisher.
+   */
+  uint64_t dropped_messages() const;
+
+  /**
    * @brief Set verbosity level for logging.
    * @param verbose True to enable verbose logging, false to disable.
    */

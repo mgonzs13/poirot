@@ -154,8 +154,10 @@ struct RateWindow {
   double start_energy_uj = 0.0;
   /// @brief System busy time at window start in us.
   double start_busy_us = 0.0;
-  /// @brief Window start time in us (0 = uninitialized).
+  /// @brief Window start time in us.
   int64_t start_time_us = 0;
+  /// @brief True after the first sample.
+  bool initialized = false;
 
   /**
    * @brief Refresh the rate when the window has been open for window_us.
@@ -171,7 +173,9 @@ struct RateWindow {
    * @param idle_rate_uj_per_us Idle energy per wall microsecond.
    */
   void update(int64_t now_us, double energy_uj, double busy_us,
-              int64_t window_us, double idle_rate_uj_per_us = 0.0);
+              int64_t window_us, double idle_rate_uj_per_us = 0.0,
+              double min_energy_uj = 0.0,
+              int64_t max_window_us = 1000000);
 };
 
 static constexpr uint8_t QUALITY_OK = 0;
@@ -396,8 +400,8 @@ private:
   int cpu_count_ = 1;
   /// @brief Last dynamic energy delta used for attribution.
   double last_dynamic_energy_uj_ = 0.0;
-  /// @brief Per-CPU topology cache: socket, core type, SMT.
-  std::map<int, std::tuple<int, int, bool>> topology_cache_;
+  /// @brief Per-CPU topology cache: socket, core type, SMT, timestamp.
+  std::map<int, std::tuple<int, int, bool, int64_t>> topology_cache_;
   /// @brief Per-CPU busy-time cache: timestamp, busy microseconds.
   std::map<int, std::pair<int64_t, double>> busy_cache_;
   /// @brief Cached package total: timestamp, microjoules.

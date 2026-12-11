@@ -14,6 +14,7 @@
 
 
 import os
+import queue
 import resource
 import sys
 import time
@@ -218,8 +219,13 @@ class Poirot:
             metrics.mem_used_kb,
         )
 
-    def shutdown(self) -> None:
-        """Stop the background sampler/publisher and drop the singleton."""
+    @property
+    def dropped_messages(self) -> int:
+        """Return the number of profiling messages dropped by the async queue."""
+        return self._dropped_messages
+
+    def _stop_workers(self) -> None:
+        """Stop the background sampler and publisher."""
         if self._publish_queue is not None:
             self._publish_queue.put(None)
             if self._publish_thread is not None:
@@ -229,6 +235,10 @@ class Poirot:
         if self._gpu_sampler_thread is not None:
             self._gpu_sampler_thread.join(timeout=1.0)
             self._gpu_sampler_thread = None
+
+    def shutdown(self) -> None:
+        """Stop background workers and drop the singleton."""
+        self._stop_workers()
         Poirot.reset_instance()
 
     def _auto_configure(self) -> None:
@@ -438,6 +448,7 @@ class Poirot:
         cpu_energy_uj = self._rapl_monitor.calculate_call_energy_uj(
             ctx.start_cpu_snapshot, end_cpu_snapshot, combined_cpu_delta_us
         )
+        combined_dynamic_energy_uj = self._rapl_monitor.last_dynamic_energy_uj
 
         child_energy_uj = 0.0
         if ctx.include_children:
@@ -567,7 +578,7 @@ class Poirot:
         if end_cpu_snapshot.smt_enabled:
             high_flags |= 16
         if not self._rapl_monitor.energy_resolution_ok(
-            self._rapl_monitor.last_dynamic_energy_uj
+            combined_dynamic_energy_uj
         ):
             high_flags |= 32
         call.data.energy_quality_flags_high = high_flags
@@ -622,6 +633,7 @@ class Poirot:
         msg.process_info = self._process_info
         msg.function = stats
         msg.timestamp = msg.function.call.timestamp
+        msg.dropped_messages = self._dropped_messages
 
         if self._publish_queue is not None:
             try:
@@ -635,8 +647,11 @@ class Poirot:
     def reset_instance(cls) -> None:
         """Drop the singleton so the next get_instance() creates a fresh one."""
         with cls._instance_lock:
+            instance = cls._instance
             cls._instance = None
             cls._instance_pid = None
+        if instance is not None:
+            instance._stop_workers()
 
     @classmethod
     def get_instance(cls) -> "Poirot":

@@ -416,6 +416,8 @@ void Poirot::stop_profiling() {
 
   double cpu_energy_uj = this->rapl_monitor_.calculate_call_energy_uj(
       ctx.start_cpu_snapshot, end_cpu_snapshot, combined_cpu_delta_us);
+  const double combined_dynamic_energy_uj =
+      this->rapl_monitor_.last_dynamic_energy_uj();
 
   double child_energy_uj = 0.0;
   if (ctx.include_children) {
@@ -530,7 +532,7 @@ void Poirot::stop_profiling() {
     high_flags |= 16;
   }
   if (!utils::RaplMonitor::energy_resolution_ok(
-          this->rapl_monitor_.last_dynamic_energy_uj())) {
+          combined_dynamic_energy_uj)) {
     high_flags |= 32;
   }
   call.data.energy_quality_flags_high = high_flags;
@@ -683,6 +685,7 @@ void Poirot::publish_stats(poirot_msgs::msg::FunctionStats stats) {
   }
   msg.function = std::move(stats);
   msg.timestamp = msg.function.call.timestamp;
+  msg.dropped_messages = this->dropped_messages_.load();
 
   if (this->async_publish_) {
     {
@@ -751,6 +754,10 @@ Poirot &Poirot::get_instance() {
     profiler = std::make_unique<Poirot>();
   }
   return *profiler;
+}
+
+uint64_t Poirot::dropped_messages() const {
+  return this->dropped_messages_.load();
 }
 
 void Poirot::reset_instance() {
