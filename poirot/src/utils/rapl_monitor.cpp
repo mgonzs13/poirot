@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include <fcntl.h>
+#include <sched.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -35,8 +36,8 @@ namespace utils {
 
 namespace fs = std::filesystem;
 
-RaplMonitor::RaplMonitor(std::string rapl_root)
-    : rapl_root_(std::move(rapl_root)) {
+RaplMonitor::RaplMonitor(std::string rapl_root, std::string cpu_root)
+    : rapl_root_(std::move(rapl_root)), cpu_root_(std::move(cpu_root)) {
   this->cpu_count_ = static_cast<int>(sysconf(_SC_NPROCESSORS_ONLN));
   if (this->cpu_count_ < 1) {
     this->cpu_count_ = 1;
@@ -251,6 +252,17 @@ RaplMonitor::discover_domains() {
 
   for (const auto &[package_entry, package_path] : packages) {
     add("package", package_path);
+    std::string package_name =
+        SysfsReader::read_string(package_path + "/name");
+    std::string digits;
+    for (char c : package_name) {
+      if (std::isdigit(static_cast<unsigned char>(c))) {
+        digits.push_back(c);
+      }
+    }
+    this->package_ids_.push_back(digits.empty()
+                                     ? static_cast<int>(this->package_ids_.size())
+                                     : std::stoi(digits));
     for (const auto &entry : entries) {
       const std::string base = fs::path(entry).filename().string();
       if (base.rfind(package_entry + ":", 0) != 0) {
@@ -292,7 +304,13 @@ double DomainCounter::read(int descriptor) {
     return -1.0;
   }
 
-  if (this->last_uj > 0.0) {
+  if (!this->initialized) {
+    this->initialized = true;
+    this->last_uj = current;
+    return this->accumulated_uj;
+  }
+
+  if (this->initialized) {
     if (current < this->last_uj) {
       if (this->max_uj > 0.0) {
         this->accumulated_uj += this->max_uj - this->last_uj + current;
@@ -307,6 +325,41 @@ double DomainCounter::read(int descriptor) {
 }
 
 int RaplMonitor::open_stat_file() const { return open("/proc/stat", O_RDONLY); }
+
+int RaplMonitor::socket_for_cpu(int cpu_id) const {
+  if (cpu_id < 0) {
+    return -1;
+  }
+  const std::string path = this->cpu_root_ + "/cpu" +
+                           std::to_string(cpu_id) +
+                           "/topology/physical_package_id";
+  std::ifstream input(path);
+  if (!input.is_open()) {
+    return -1;
+  }
+  int package_id = -1;
+  if (!(input >> package_id)) {
+    return -1;
+  }
+  for (size_t index = 0; index < this->package_ids_.size(); ++index) {
+    if (this->package_ids_[index] == package_id) {
+      return static_cast<int>(index);
+    }
+  }
+  return -1;
+}
+
+double RaplMonitor::read_domain_for_socket_uj_locked(const std::string &domain,
+                                                     int socket_id) {
+  auto it = this->counters_.find(domain);
+  if (it == this->counters_.end() || socket_id < 0 ||
+      socket_id >= static_cast<int>(it->second.size()) ||
+      !it->second[socket_id]) {
+    return -1.0;
+  }
+  auto &counter = it->second[socket_id];
+  return counter->read(counter->fd);
+}
 
 double RaplMonitor::read_domain_uj_locked(const std::string &domain) {
   auto it = this->counters_.find(domain);
@@ -348,7 +401,7 @@ double RaplMonitor::idle_rate_uj_per_us() const {
   return this->idle_window_.rate_uj_per_us;
 }
 
-double RaplMonitor::read_system_busy_us_locked() {
+double RaplMonitor::read_system_busy_us_locked(int cpu_id) {
   if (this->stat_fd_ < 0) {
     this->stat_fd_ = this->open_stat_file();
   }
@@ -356,20 +409,23 @@ double RaplMonitor::read_system_busy_us_locked() {
     return 0.0;
   }
 
-  char buffer[4096] = {0};
+  char buffer[8192] = {0};
   const ssize_t bytes = pread(this->stat_fd_, buffer, sizeof(buffer) - 1, 0);
   if (bytes <= 0) {
     return 0.0;
   }
 
-  std::string line(buffer);
-  const size_t newline = line.find('\n');
-  if (newline != std::string::npos) {
-    line.resize(newline);
+  const long clk_tck = sysconf(_SC_CLK_TCK);
+  std::istringstream stream(buffer);
+  std::string line;
+  const std::string target =
+      cpu_id >= 0 ? "cpu" + std::to_string(cpu_id) + " " : "cpu ";
+  while (std::getline(stream, line)) {
+    if (line.rfind(target, 0) == 0) {
+      return this->parse_proc_stat_line_busy_us(line, clk_tck);
+    }
   }
-
-  long clk_tck = sysconf(_SC_CLK_TCK);
-  return this->parse_proc_stat_busy_us(line, clk_tck);
+  return 0.0;
 }
 
 namespace {
@@ -397,10 +453,17 @@ EnergySnapshot RaplMonitor::read_snapshot() {
           std::chrono::steady_clock::now().time_since_epoch())
           .count();
 
+  const int cpu_id = sched_getcpu();
+  const int socket_id = this->socket_for_cpu(cpu_id);
+  const double socket_energy_uj = this->read_domain_for_socket_uj_locked(
+      this->selected_domain_, socket_id);
+
   EnergySnapshot snapshot;
   snapshot.energy_uj = std::max(0.0, energy_uj);
   snapshot.package_energy_uj = std::max(0.0, package_uj);
-  snapshot.busy_us = this->read_system_busy_us_locked();
+  snapshot.busy_us = this->read_system_busy_us_locked(cpu_id);
+  snapshot.socket_energy_uj = std::max(0.0, socket_energy_uj);
+  snapshot.socket_valid = socket_energy_uj >= 0.0;
   snapshot.time_us = now_us;
   snapshot.valid = energy_uj >= 0.0;
   snapshot.domain = this->selected_domain_;
@@ -408,13 +471,17 @@ EnergySnapshot RaplMonitor::read_snapshot() {
       static_cast<int>(this->domain_paths_["package"].size());
   snapshot.package_valid = snapshot.package_count > 0 && package_uj >= 0.0;
   snapshot.process_cpu_us = read_process_cpu_us_now();
+  snapshot.cpu_id = cpu_id;
+  snapshot.socket_id = socket_id;
 
+  const double attribution_energy_uj =
+      snapshot.socket_valid ? snapshot.socket_energy_uj : snapshot.energy_uj;
   if (snapshot.valid) {
     this->idle_window_.update(
-        now_us, snapshot.energy_uj, snapshot.busy_us, RATE_WINDOW_US,
+        now_us, attribution_energy_uj, snapshot.busy_us, RATE_WINDOW_US,
         this->cpu_count_, this->idle_window_.min_idle_fraction,
         snapshot.process_cpu_us);
-    this->rate_window_.update(now_us, snapshot.energy_uj, snapshot.busy_us,
+    this->rate_window_.update(now_us, attribution_energy_uj, snapshot.busy_us,
                               RATE_WINDOW_US,
                               this->idle_window_.rate_uj_per_us);
   }
@@ -474,6 +541,16 @@ double RaplMonitor::parse_proc_stat_busy_us(const std::string &line,
   std::istringstream iss(line);
   std::string label;
   if (!(iss >> label) || label != "cpu") {
+    return 0.0;
+  }
+  return RaplMonitor::parse_proc_stat_line_busy_us(line, clk_tck);
+}
+
+double RaplMonitor::parse_proc_stat_line_busy_us(const std::string &line,
+                                                 long clk_tck) {
+  std::istringstream iss(line);
+  std::string label;
+  if (!(iss >> label) || label.rfind("cpu", 0) != 0) {
     return 0.0;
   }
 

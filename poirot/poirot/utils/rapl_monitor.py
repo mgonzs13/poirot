@@ -18,6 +18,7 @@ import time
 from dataclasses import dataclass
 
 from poirot.utils.sysfs_reader import SysfsReader
+from poirot.utils.thread_metrics import sched_getcpu
 
 RAPL_PATH = "/sys/class/powercap/intel-rapl"
 RATE_WINDOW_US = 250_000
@@ -49,6 +50,10 @@ class EnergySnapshot:
     package_count: int = 0
     package_valid: bool = False
     process_cpu_us: float = 0.0
+    cpu_id: int = -1
+    socket_id: int = -1
+    socket_energy_uj: float = 0.0
+    socket_valid: bool = False
 
 
 class DomainCounter:
@@ -56,6 +61,7 @@ class DomainCounter:
 
     def __init__(self, fd: int, max_uj: float) -> None:
         self.fd = fd
+        self.initialized = False
         self.last_uj = 0.0
         self.max_uj = max_uj
         self.accumulated_uj = 0.0
@@ -70,10 +76,15 @@ class DomainCounter:
             current = float(data.decode("ascii", "ignore").strip())
         except (OSError, ValueError):
             return -1.0
-        if current <= 0.0:
+        if current < 0.0:
             return -1.0
 
-        if self.last_uj > 0.0:
+        if not self.initialized:
+            self.initialized = True
+            self.last_uj = current
+            return self.accumulated_uj
+
+        if self.initialized:
             if current < self.last_uj:
                 if self.max_uj > 0.0:
                     self.accumulated_uj += self.max_uj - self.last_uj + current
@@ -192,6 +203,7 @@ class RaplMonitor:
         self,
         rapl_root: str = RAPL_PATH,
         idle_min_fraction: float = IDLE_MIN_FRACTION,
+        cpu_root: str = "/sys/devices/system/cpu",
     ) -> None:
         """
         Constructor.
@@ -199,11 +211,14 @@ class RaplMonitor:
         Args:
             rapl_root: Directory containing the powercap domain entries.
             idle_min_fraction: Busy fraction below which a window is idle.
+            cpu_root: Root of the CPU topology tree.
         """
         # Mutex for thread-safe RAPL readings
         self._rapl_mutex = threading.Lock()
         # Root of the powercap hierarchy (injectable for tests).
         self._rapl_root: str = rapl_root
+        self._cpu_root: str = cpu_root
+        self._package_ids: list[int] = []
         # Domain name -> sysfs paths (one per package for core/package).
         self._domain_paths: dict[str, list[str]] = {}
         # Domain name -> wrap-aware counters.
@@ -270,10 +285,10 @@ class RaplMonitor:
         return 0.0
 
     @staticmethod
-    def parse_proc_stat_busy_us(line: str, clk_tck: float) -> float:
-        """Parse the aggregate `cpu` line of /proc/stat into busy time."""
+    def parse_proc_stat_line_busy_us(line: str, clk_tck: float) -> float:
+        """Parse a `cpu`/`cpuN` /proc/stat line into busy time."""
         parts = line.split()
-        if not parts or parts[0] != "cpu" or len(parts) < 9:
+        if not parts or not parts[0].startswith("cpu") or len(parts) < 9:
             return 0.0
 
         try:
@@ -288,6 +303,14 @@ class RaplMonitor:
             values[0] + values[1] + values[2] + values[5] + values[6] + values[7]
         )
         return busy_jiffies * 1_000_000.0 / clk_tck
+
+    @staticmethod
+    def parse_proc_stat_busy_us(line: str, clk_tck: float) -> float:
+        """Parse the aggregate `cpu` line of /proc/stat into busy time."""
+        parts = line.split()
+        if not parts or parts[0] != "cpu":
+            return 0.0
+        return RaplMonitor.parse_proc_stat_line_busy_us(line, clk_tck)
 
     @staticmethod
     def select_domain(domains: dict[str, list[str]]) -> str:
@@ -442,6 +465,11 @@ class RaplMonitor:
 
         for package_entry, package_path in packages:
             self._add_domain(domains, "package", package_path)
+            package_name = SysfsReader.read_string(
+                os.path.join(package_path, "name")
+            ).strip()
+            digits = "".join(ch for ch in package_name if ch.isdigit())
+            self._package_ids.append(int(digits) if digits else len(self._package_ids))
             for entry in entries:
                 if not entry.startswith(package_entry + ":"):
                     continue
@@ -456,6 +484,36 @@ class RaplMonitor:
                     self._add_domain(domains, "uncore", sub_path)
 
         return domains
+
+    def _socket_for_cpu(self, cpu_id: int) -> int:
+        """Map a CPU id to the package index used by the counters."""
+        if cpu_id < 0:
+            return -1
+        path = os.path.join(
+            self._cpu_root,
+            f"cpu{cpu_id}",
+            "topology",
+            "physical_package_id",
+        )
+        try:
+            with open(path, "r") as handle:
+                package_id = int(handle.read().strip())
+        except (OSError, ValueError):
+            return -1
+        try:
+            return self._package_ids.index(package_id)
+        except ValueError:
+            return -1
+
+    def _read_domain_for_socket_uj_locked(
+        self, domain: str, socket_id: int
+    ) -> float:
+        """Read the domain counter for one package; caller holds _rapl_mutex."""
+        counters = self._counters.get(domain, [])
+        if socket_id < 0 or socket_id >= len(counters):
+            return -1.0
+        counter = counters[socket_id]
+        return counter.read(counter.fd)
 
     def _read_domain_uj_locked(self, domain: str) -> float:
         """Read and sum all counters for a domain; caller holds _rapl_mutex."""
@@ -491,6 +549,11 @@ class RaplMonitor:
             return self._read_domain_uj_locked(self._selected_domain)
 
     @staticmethod
+    def _read_cpu_id() -> int:
+        """Return the CPU the calling thread is running on, or -1."""
+        return sched_getcpu()
+
+    @staticmethod
     def _read_process_cpu_us() -> float:
         """Return process CPU time in microseconds."""
         try:
@@ -500,21 +563,25 @@ class RaplMonitor:
         except (AttributeError, OSError):
             return 0.0
 
-    def _read_system_busy_us_locked(self) -> float:
-        """Read system busy time from /proc/stat; caller holds _rapl_mutex."""
+    def _read_system_busy_us_locked(self, cpu_id: int = -1) -> float:
+        """Read per-CPU busy time from /proc/stat; caller holds _rapl_mutex."""
         if self._stat_fd < 0:
             self._stat_fd = self._open_stat_file()
         if self._stat_fd < 0:
             return 0.0
 
         try:
-            data = os.pread(self._stat_fd, 4096, 0)
-            line = data.decode("ascii", "ignore").splitlines()[0]
+            data = os.pread(self._stat_fd, 8192, 0)
+            lines = data.decode("ascii", "ignore").splitlines()
             clk_tck = float(os.sysconf("SC_CLK_TCK"))
         except (OSError, ValueError, IndexError):
             return 0.0
 
-        return self.parse_proc_stat_busy_us(line, clk_tck)
+        target = f"cpu{cpu_id}" if cpu_id >= 0 else "cpu"
+        for line in lines:
+            if line.startswith(target + " "):
+                return self.parse_proc_stat_line_busy_us(line, clk_tck)
+        return self.parse_proc_stat_busy_us(lines[0], clk_tck)
 
     @property
     def idle_rate_uj_per_us(self) -> float:
@@ -529,7 +596,12 @@ class RaplMonitor:
             Snapshot; `valid` is False when RAPL is unreadable.
         """
         with self._rapl_mutex:
+            cpu_id = self._read_cpu_id()
+            socket_id = self._socket_for_cpu(cpu_id)
             energy_uj = self._read_domain_uj_locked(self._selected_domain)
+            socket_energy_uj = self._read_domain_for_socket_uj_locked(
+                self._selected_domain, socket_id
+            )
             package_uj = self._read_domain_uj_locked("package")
             if package_uj < 0.0:
                 package_uj = energy_uj
@@ -539,19 +611,28 @@ class RaplMonitor:
             snapshot = EnergySnapshot(
                 energy_uj=max(0.0, energy_uj),
                 package_energy_uj=max(0.0, package_uj),
-                busy_us=self._read_system_busy_us_locked(),
+                busy_us=self._read_system_busy_us_locked(cpu_id),
                 time_us=now_us,
                 valid=energy_uj >= 0.0,
                 process_cpu_us=self._read_process_cpu_us(),
+                cpu_id=cpu_id,
+                socket_id=socket_id,
+                socket_energy_uj=max(0.0, socket_energy_uj),
+                socket_valid=socket_energy_uj >= 0.0,
                 domain=self._selected_domain,
                 package_count=package_count,
                 package_valid=package_count > 0 and package_uj >= 0.0,
             )
 
+            attribution_energy_uj = (
+                snapshot.socket_energy_uj
+                if snapshot.socket_valid
+                else snapshot.energy_uj
+            )
             if snapshot.valid:
                 self._idle_window.update(
                     now_us,
-                    snapshot.energy_uj,
+                    attribution_energy_uj,
                     snapshot.busy_us,
                     RATE_WINDOW_US,
                     self._cpu_count,
@@ -559,7 +640,7 @@ class RaplMonitor:
                 )
                 self._rate_window.update(
                     now_us,
-                    snapshot.energy_uj,
+                    attribution_energy_uj,
                     snapshot.busy_us,
                     RATE_WINDOW_US,
                     self._idle_window.rate_uj_per_us,
@@ -587,7 +668,14 @@ class RaplMonitor:
         if not start.valid or not end.valid:
             return 0.0
 
-        delta_energy_uj = end.energy_uj - start.energy_uj
+        if (
+            start.socket_valid
+            and end.socket_valid
+            and start.socket_id == end.socket_id
+        ):
+            delta_energy_uj = end.socket_energy_uj - start.socket_energy_uj
+        else:
+            delta_energy_uj = end.energy_uj - start.energy_uj
         delta_busy_us = end.busy_us - start.busy_us
         delta_wall_us = max(0, end.time_us - start.time_us)
 

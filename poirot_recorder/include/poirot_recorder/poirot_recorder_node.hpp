@@ -46,6 +46,11 @@ private:
   void write_csv_header();
 
   /**
+   * @brief Rotate the CSV file when it reaches max_file_bytes.
+   */
+  void rotate_csv();
+
+  /**
    * @brief Callback function to handle incoming profiling data messages.
    */
   void data_callback(const poirot_msgs::msg::ProfilingData::SharedPtr msg);
@@ -68,6 +73,8 @@ private:
   std::mutex csv_mutex_;
   /// @brief Count of recorded entries.
   size_t record_count_;
+  /// @brief Maximum CSV size before rotation (0 = unlimited).
+  uint64_t max_file_bytes_ = 0;
 };
 
 } // namespace poirot_recorder

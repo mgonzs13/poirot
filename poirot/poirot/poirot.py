@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, TypeVar
 
 from rclpy.node import Node
-from rclpy.qos import QoSProfile
+from rclpy.qos import QoSProfile, ReliabilityPolicy
 import ament_index_python
 
 from poirot_msgs.msg import (
@@ -98,6 +98,7 @@ class Poirot:
     """
 
     _instance: Optional["Poirot"] = None
+    _instance_pid: Optional[int] = None
     _instance_lock = threading.Lock()
 
     def __init__(self) -> None:
@@ -137,7 +138,16 @@ class Poirot:
         node_name = f"poirot_{StringUtils.generate_uuid()}_node"
         self._node = Node(node_name, use_global_arguments=False)
 
-        qos = QoSProfile(depth=100)
+        qos_depth = int(os.environ.get("POIROT_QOS_DEPTH", "100"))
+        qos_reliable = os.environ.get("POIROT_QOS_RELIABLE", "1") not in ("0", "")
+        qos = QoSProfile(
+            depth=max(1, qos_depth),
+            reliability=(
+                ReliabilityPolicy.RELIABLE
+                if qos_reliable
+                else ReliabilityPolicy.BEST_EFFORT
+            ),
+        )
         self._publisher = self._node.create_publisher(ProfilingData, "poirot/data", qos)
 
         # Auto-configuration
@@ -457,9 +467,18 @@ class Poirot:
         call.data.gpu_mem_kb = end_gpu_mem_kb - ctx.start_gpu_mem_kb
         call.data.gpu_energy_uj = gpu_energy_delta_uj
         call.data.gpu_window_us = gpu_window_us
-        call.data.energy_quality_flags_high = self._rapl_monitor.gpu_window_flags(
+        high_flags = self._rapl_monitor.gpu_window_flags(
             wall_time_delta_us, gpu_window_us
         )
+        if not end_cpu_snapshot.package_valid:
+            high_flags |= 2
+        if not (
+            ctx.start_cpu_snapshot.socket_valid
+            and end_cpu_snapshot.socket_valid
+            and ctx.start_cpu_snapshot.socket_id == end_cpu_snapshot.socket_id
+        ):
+            high_flags |= 4
+        call.data.energy_quality_flags_high = high_flags
 
         call.data.total_energy_uj = total_energy_uj
 
@@ -514,6 +533,13 @@ class Poirot:
         self._publisher.publish(msg)
 
     @classmethod
+    def reset_instance(cls) -> None:
+        """Drop the singleton so the next get_instance() creates a fresh one."""
+        with cls._instance_lock:
+            cls._instance = None
+            cls._instance_pid = None
+
+    @classmethod
     def get_instance(cls) -> "Poirot":
         """
         Get the singleton instance of the Poirot profiler.
@@ -522,8 +548,10 @@ class Poirot:
             Reference to the singleton Poirot instance.
         """
         with cls._instance_lock:
-            if cls._instance is None:
+            pid = os.getpid()
+            if cls._instance is None or cls._instance_pid != pid:
                 cls._instance = Poirot()
+                cls._instance_pid = pid
             return cls._instance
 
     @classmethod

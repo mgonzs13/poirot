@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import ctypes
 import os
 import time
 import resource
@@ -27,6 +28,22 @@ class IoBytes:
 
     read_bytes: int = 0
     write_bytes: int = 0
+
+
+def sched_getcpu() -> int:
+    """Return the current CPU, using libc when os.sched_getcpu is absent."""
+    try:
+        return int(os.sched_getcpu())
+    except (AttributeError, OSError):
+        pass
+    try:
+        libc = ctypes.CDLL(None)
+        function = libc.sched_getcpu
+        function.restype = ctypes.c_int
+        cpu = int(function())
+        return cpu if cpu >= 0 else -1
+    except (AttributeError, OSError, ValueError):
+        return -1
 
 
 @dataclass
@@ -102,10 +119,7 @@ class ThreadMetrics:
 
     def read_cpu_id(self) -> int:
         """Return the CPU the calling thread is running on, or -1."""
-        try:
-            return int(os.sched_getcpu())
-        except (AttributeError, OSError):
-            return -1
+        return sched_getcpu()
 
     def read_cpu_freq_mhz(self, cpu_id: int | None = None) -> float:
         """Return the effective frequency of ``cpu_id`` in MHz."""

@@ -348,3 +348,75 @@ TEST(IdleWindowTest, IgnoresHighProcessCpu) {
   window.update(250000, 1250.0, 2000000.0, 250000, 8, 0.10, 100000.0);
   EXPECT_DOUBLE_EQ(window.rate_uj_per_us, 0.0);
 }
+
+TEST(DomainCounterTest, AcceptsZeroSample) {
+  namespace fs = std::filesystem;
+  const fs::path path =
+      fs::temp_directory_path() /
+      ("poirot-counter-zero-" + std::to_string(getpid()));
+  { std::ofstream out(path); out << "0\n"; }
+  const int fd = open(path.c_str(), O_RDONLY);
+  ASSERT_GE(fd, 0);
+  poirot::utils::DomainCounter counter;
+  counter.fd = fd;
+  counter.max_uj = 1000.0;
+  EXPECT_DOUBLE_EQ(counter.read(fd), 0.0);
+  { std::ofstream out(path, std::ios::trunc); out << "100\n"; }
+  EXPECT_DOUBLE_EQ(counter.read(fd), 100.0);
+  fs::remove(path);
+}
+
+TEST(RaplMonitorTest, ParsePerCpuStatLine) {
+  const std::string line = "cpu3 100 0 50 200 10 0 5 0 7 3";
+  EXPECT_DOUBLE_EQ(RaplMonitor::parse_proc_stat_line_busy_us(line, 100),
+                   1550000.0);
+}
+
+TEST(RaplMonitorTest, SocketAttributionUsesThreadPackage) {
+  namespace fs = std::filesystem;
+  const fs::path root =
+      fs::temp_directory_path() /
+      ("poirot-socket-" + std::to_string(getpid()));
+  fs::remove_all(root);
+  auto write = [](const fs::path &path, const std::string &text) {
+    std::ofstream out(path);
+    out << text;
+  };
+  for (int package = 0; package < 2; ++package) {
+    const fs::path package_dir = root / ("intel-rapl:" + std::to_string(package));
+    fs::create_directories(package_dir);
+    write(package_dir / "name", "package-" + std::to_string(package) + "\n");
+    write(package_dir / "energy_uj", "1000\n");
+    write(package_dir / "max_energy_range_uj", "1000000000\n");
+    for (int sub = 0; sub < 2; ++sub) {
+      const fs::path sub_dir = root / ("intel-rapl:" + std::to_string(package) +
+                                       ":" + std::to_string(sub));
+      fs::create_directories(sub_dir);
+      write(sub_dir / "name", sub == 0 ? "core\n" : "uncore\n");
+      write(sub_dir / "energy_uj", "1000\n");
+      write(sub_dir / "max_energy_range_uj", "1000000000\n");
+    }
+  }
+  const int cpu = sched_getcpu();
+  if (cpu < 0) {
+    GTEST_SKIP() << "sched_getcpu unavailable";
+  }
+  const fs::path cpu_root = root / "cpus";
+  const fs::path topology =
+      cpu_root / ("cpu" + std::to_string(cpu)) / "topology";
+  fs::create_directories(topology);
+  write(topology / "physical_package_id", "1\n");
+
+  RaplMonitor monitor(root.string(), cpu_root.string());
+  auto snapshot = monitor.read_snapshot();
+  ASSERT_EQ(snapshot.socket_id, 1);
+  ASSERT_TRUE(snapshot.socket_valid);
+
+  write(root / "intel-rapl:1:0" / "energy_uj", "1200\n");
+  write(root / "intel-rapl:0:0" / "energy_uj", "1100\n");
+  snapshot = monitor.read_snapshot();
+  EXPECT_DOUBLE_EQ(snapshot.socket_energy_uj, 200.0);
+  EXPECT_DOUBLE_EQ(snapshot.energy_uj, 300.0);
+
+  fs::remove_all(root);
+}

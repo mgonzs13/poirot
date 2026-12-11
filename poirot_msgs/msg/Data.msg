@@ -30,6 +30,8 @@ uint8 QUALITY_MULTI_SOCKET=32
 uint8 QUALITY_IDLE_NOT_CALIBRATED=64
 uint8 QUALITY_OVERLAP=128
 uint8 QUALITY_GPU_WINDOW=1
+uint8 QUALITY_PACKAGE_FALLBACK=2
+uint8 QUALITY_SOCKET_FALLBACK=4
 
 int32 cpu_id                          # CPU the thread ran on at the call boundary
 float64 cpu_freq_mhz                  # Effective CPU frequency during the call

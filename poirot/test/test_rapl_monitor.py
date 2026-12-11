@@ -220,3 +220,45 @@ def test_idle_window_ignores_high_process_cpu():
     window.update(0, 1000.0, 1000.0, RATE_WINDOW_US, 8, 0.0)
     window.update(250_000, 1250.0, 2_000_000.0, RATE_WINDOW_US, 8, 100_000.0)
     assert window.rate_uj_per_us == 0.0
+
+
+def test_domain_counter_accepts_zero(tmp_path):
+    path = tmp_path / "counter"
+    path.write_text("0\n")
+    fd = os.open(path, os.O_RDONLY)
+    counter = DomainCounter(fd=fd, max_uj=1000.0)
+    try:
+        assert counter.read(fd) == 0.0
+        with open(path, "r+") as handle:
+            handle.seek(0)
+            handle.truncate()
+            handle.write("100\n")
+        assert counter.read(fd) == 100.0
+    finally:
+        os.close(fd)
+
+
+def test_parse_proc_stat_cpu_line():
+    line = "cpu3 100 0 50 200 10 0 5 0 7 3"
+    assert RaplMonitor.parse_proc_stat_line_busy_us(line, 100) == 1_550_000.0
+
+
+def test_socket_attribution_uses_thread_package(tmp_path, monkeypatch):
+    _fake_multi_package_rapl(tmp_path)
+    cpu_root = tmp_path / "cpus"
+    for cpu, package in ((0, 0), (1, 1)):
+        topology = cpu_root / f"cpu{cpu}" / "topology"
+        topology.mkdir(parents=True)
+        (topology / "physical_package_id").write_text(f"{package}\n")
+
+    monkeypatch.setattr(RaplMonitor, "_read_cpu_id", staticmethod(lambda: 1))
+    monitor = RaplMonitor(str(tmp_path), cpu_root=str(cpu_root))
+    snapshot = monitor.read_snapshot()
+    assert snapshot.socket_id == 1
+    assert snapshot.socket_valid is True
+
+    (tmp_path / "intel-rapl:1:0" / "energy_uj").write_text("1200\n")
+    (tmp_path / "intel-rapl:0:0" / "energy_uj").write_text("1100\n")
+    snapshot = monitor.read_snapshot()
+    assert snapshot.socket_energy_uj == pytest.approx(200.0)
+    assert snapshot.energy_uj == pytest.approx(300.0)

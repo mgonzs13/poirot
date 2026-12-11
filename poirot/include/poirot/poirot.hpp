@@ -130,6 +130,11 @@ public:
   static Poirot &get_instance();
 
   /**
+   * @brief Drop the singleton so the next get_instance() creates a fresh one.
+   */
+  static void reset_instance();
+
+  /**
    * @brief Set verbosity level for logging.
    * @param verbose True to enable verbose logging, false to disable.
    */

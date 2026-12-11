@@ -54,6 +54,14 @@ struct EnergySnapshot {
   bool package_valid = false;
   /// @brief Process CPU time at the snapshot in microseconds.
   double process_cpu_us = 0.0;
+  /// @brief CPU the thread ran on at the snapshot, or -1.
+  int cpu_id = -1;
+  /// @brief Package index for the thread's CPU, or -1.
+  int socket_id = -1;
+  /// @brief Selected-domain energy for the thread's package.
+  double socket_energy_uj = 0.0;
+  /// @brief True when the per-socket counter was read successfully.
+  bool socket_valid = false;
 };
 
 /**
@@ -65,6 +73,8 @@ struct EnergySnapshot {
 struct DomainCounter {
   /// @brief Cached energy_uj descriptor.
   int fd = -1;
+  /// @brief True after the first raw sample.
+  bool initialized = false;
   /// @brief Last raw counter value in microjoules.
   double last_uj = 0.0;
   /// @brief Maximum counter value before wrap-around.
@@ -182,7 +192,8 @@ public:
    * @brief Constructor.
    * @param rapl_root Directory containing the powercap domain entries.
    */
-  explicit RaplMonitor(std::string rapl_root = RAPL_PATH);
+  explicit RaplMonitor(std::string rapl_root = RAPL_PATH,
+                       std::string cpu_root = "/sys/devices/system/cpu");
 
   /**
    * @brief Return the preferred RAPL domain present in the map.
@@ -313,6 +324,9 @@ public:
    * @param clk_tck Ticks per second (_SC_CLK_TCK); falls back to 100 if <= 0.
    * @return Busy CPU time in microseconds, or 0.0 on parse failure.
    */
+  static double parse_proc_stat_line_busy_us(const std::string &line,
+                                             long clk_tck);
+
   static double parse_proc_stat_busy_us(const std::string &line, long clk_tck);
 
   /**
@@ -371,15 +385,30 @@ private:
   double read_domain_uj_locked(const std::string &domain);
 
   /**
+   * @brief Map a CPU id to the package index used by the counters.
+   */
+  int socket_for_cpu(int cpu_id) const;
+
+  /**
+   * @brief Read one package's domain counter; caller holds rapl_mutex_.
+   */
+  double read_domain_for_socket_uj_locked(const std::string &domain,
+                                          int socket_id);
+
+  /**
    * @brief Read system busy time from /proc/stat; caller holds rapl_mutex_.
    * @return Cumulative busy time in microseconds, or 0.0 on failure.
    */
-  double read_system_busy_us_locked();
+  double read_system_busy_us_locked(int cpu_id = -1);
 
   /// @brief Mutex for thread-safe RAPL readings
   mutable std::mutex rapl_mutex_;
   /// @brief Root of the powercap hierarchy.
   std::string rapl_root_;
+  /// @brief Root of the CPU topology tree.
+  std::string cpu_root_;
+  /// @brief Package ids in discovery order.
+  std::vector<int> package_ids_;
   /// @brief Domain name -> sysfs paths (one per package for core/package).
   std::map<std::string, std::vector<std::string>> domain_paths_;
   /// @brief Domain name -> wrap-aware counters.

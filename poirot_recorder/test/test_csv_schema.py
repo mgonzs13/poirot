@@ -48,6 +48,11 @@ def test_header_contains_energy_context_columns():
         assert column in source
 
 
+def test_schema_version_is_first():
+    columns = _header_columns(_source())
+    assert columns[0] == "schema_version"
+
+
 def test_header_has_no_duplicate_columns():
     columns = _header_columns(_source())
     assert len(columns) == len(set(columns))
@@ -62,3 +67,9 @@ def test_header_and_row_energy_columns_are_in_the_same_order():
     row_block = source.split("// CPU metrics")[1].split("// GPU metrics")[0]
     row_positions = [row_block.index(f"data.{field}") for field in ENERGY_FIELDS]
     assert row_positions == sorted(row_positions)
+
+
+def test_recorder_supports_backpressure_controls():
+    source = _source()
+    for token in ["qos_depth", "qos_reliable", "max_file_bytes", "rotate_csv"]:
+        assert token in source

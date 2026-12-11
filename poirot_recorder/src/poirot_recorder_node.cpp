@@ -14,6 +14,7 @@
 
 #include <filesystem>
 #include <iomanip>
+#include <limits>
 #include <string>
 
 #include "poirot_recorder/poirot_recorder_node.hpp"
@@ -24,9 +25,17 @@ PoirotRecorderNode::PoirotRecorderNode()
     : Node("poirot_recorder"), record_count_(0) {
   // Declare parameter for CSV file path
   this->declare_parameter<std::string>("csv_file_path", "poirot_data.csv");
+  this->declare_parameter<int>("qos_depth", 10);
+  this->declare_parameter<bool>("qos_reliable", true);
+  this->declare_parameter<int64_t>("max_file_bytes", 0);
 
   // Get the CSV file path
   this->csv_file_path_ = this->get_parameter("csv_file_path").as_string();
+  const int qos_depth = this->get_parameter("qos_depth").as_int();
+  const bool qos_reliable = this->get_parameter("qos_reliable").as_bool();
+  const int64_t max_file_bytes = this->get_parameter("max_file_bytes").as_int();
+  this->max_file_bytes_ =
+      max_file_bytes > 0 ? static_cast<uint64_t>(max_file_bytes) : 0;
 
   // Create parent directories if they don't exist
   std::filesystem::path file_path(this->csv_file_path_);
@@ -46,9 +55,15 @@ PoirotRecorderNode::PoirotRecorderNode()
   this->write_csv_header();
 
   // Create subscription to /poirot/data topic
+  rclcpp::QoS qos(std::max(1, qos_depth));
+  if (qos_reliable) {
+    qos.reliable();
+  } else {
+    qos.best_effort();
+  }
   this->subscription_ =
       this->create_subscription<poirot_msgs::msg::ProfilingData>(
-          "/poirot/data", rclcpp::QoS(10).best_effort(),
+          "/poirot/data", qos,
           std::bind(&PoirotRecorderNode::data_callback, this,
                     std::placeholders::_1));
 
@@ -66,8 +81,9 @@ PoirotRecorderNode::~PoirotRecorderNode() {
 }
 
 void PoirotRecorderNode::write_csv_header() {
+  this->csv_file_ << std::setprecision(std::numeric_limits<double>::max_digits10);
   this->csv_file_
-      << "timestamp_sec,timestamp_nanosec,"
+      << "schema_version,timestamp_sec,timestamp_nanosec,"
       << "os_name,os_version,hostname,cpu_model,cpu_cores,mem_total_kb,"
       << "gpu_available,gpu_model,gpu_vendor,gpu_mem_total_kb,"
       << "gpu_tdp_watts,gpu_tdp_watts_type,gpu_power_monitoring,"
@@ -83,6 +99,19 @@ void PoirotRecorderNode::write_csv_header() {
       << "total_energy_uj,co2_ug,gpu_window_us,energy_quality_flags_high\n";
 }
 
+void PoirotRecorderNode::rotate_csv() {
+  if (this->csv_file_.is_open()) {
+    this->csv_file_.close();
+  }
+  std::error_code error;
+  std::filesystem::rename(this->csv_file_path_, this->csv_file_path_ + ".1",
+                          error);
+  this->csv_file_.open(this->csv_file_path_, std::ios::out | std::ios::trunc);
+  if (this->csv_file_.is_open()) {
+    this->write_csv_header();
+  }
+}
+
 void PoirotRecorderNode::data_callback(
     const poirot_msgs::msg::ProfilingData::SharedPtr msg) {
   std::lock_guard<std::mutex> lock(this->csv_mutex_);
@@ -93,7 +122,7 @@ void PoirotRecorderNode::data_callback(
   }
 
   // Write data row
-  this->csv_file_ << msg->timestamp.sec << "," << msg->timestamp.nanosec
+  this->csv_file_ << "1," << msg->timestamp.sec << "," << msg->timestamp.nanosec
                   << ","
 
                   // System Info
@@ -169,6 +198,12 @@ void PoirotRecorderNode::data_callback(
                   << "\n";
 
   this->csv_file_.flush(); // Ensure data is written to disk
+
+  if (this->max_file_bytes_ > 0 &&
+      static_cast<uint64_t>(this->csv_file_.tellp()) >=
+          this->max_file_bytes_) {
+    this->rotate_csv();
+  }
 
   this->record_count_++;
   if (this->record_count_ % 100 == 0) {

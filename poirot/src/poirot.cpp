@@ -64,10 +64,21 @@ Poirot::Poirot()
   this->poirot_node_ = rclcpp::Node::make_shared(
       "poirot_" + utils::StringUtils::generate_uuid() + "_node", node_options);
 
-  // Create profiling data publisher
+  // Create profiling data publisher with optional QoS overrides.
+  const char *qos_depth_env = std::getenv("POIROT_QOS_DEPTH");
+  const char *qos_reliable_env = std::getenv("POIROT_QOS_RELIABLE");
+  rclcpp::QoS qos(qos_depth_env != nullptr ? std::max(1, std::atoi(qos_depth_env))
+                                           : 100);
+  const bool qos_reliable =
+      qos_reliable_env == nullptr || std::string(qos_reliable_env) != "0";
+  if (qos_reliable) {
+    qos.reliable();
+  } else {
+    qos.best_effort();
+  }
   this->profiling_data_publisher_ =
       this->poirot_node_->create_publisher<poirot_msgs::msg::ProfilingData>(
-          "poirot/data", rclcpp::QoS(100));
+          "poirot/data", qos);
   this->auto_configure();
   this->read_process_data();
 
@@ -496,8 +507,12 @@ void Poirot::stop_profiling() {
   call.data.gpu_mem_kb = end_gpu_mem_kb - ctx.start_gpu_mem_kb;
   call.data.gpu_energy_uj = gpu_energy_delta_uj;
   call.data.gpu_window_us = gpu_window_us;
-  call.data.energy_quality_flags_high = utils::RaplMonitor::gpu_window_flags(
+  uint8_t high_flags = utils::RaplMonitor::gpu_window_flags(
       wall_time_delta_us, static_cast<double>(gpu_window_us));
+  if (!end_cpu_snapshot.package_valid) {
+    high_flags |= 2;
+  }
+  call.data.energy_quality_flags_high = high_flags;
 
   call.data.total_energy_uj = total_energy_uj;
 
@@ -652,7 +667,28 @@ ScopedPoirot::ScopedPoirot(Poirot &profiler, const char *func, const char *file,
 
 ScopedPoirot::~ScopedPoirot() { profiler_.stop_profiling(); }
 
-Poirot &Poirot::get_instance() {
-  static Poirot profiler;
+namespace {
+std::mutex &instance_mutex() {
+  static std::mutex mutex;
+  return mutex;
+}
+
+std::unique_ptr<Poirot> &instance_storage() {
+  static std::unique_ptr<Poirot> profiler;
   return profiler;
+}
+} // namespace
+
+Poirot &Poirot::get_instance() {
+  std::lock_guard<std::mutex> lock(instance_mutex());
+  auto &profiler = instance_storage();
+  if (!profiler) {
+    profiler = std::make_unique<Poirot>();
+  }
+  return *profiler;
+}
+
+void Poirot::reset_instance() {
+  std::lock_guard<std::mutex> lock(instance_mutex());
+  instance_storage().reset();
 }

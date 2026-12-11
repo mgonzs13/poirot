@@ -140,3 +140,17 @@ TEST(ThreadMetricsTest, FrequencyCacheRecordsHits) {
   metrics.read_cpu_freq_mhz(cpu);
   EXPECT_GT(metrics.frequency_cache_hits(), before);
 }
+
+TEST(ThreadMetricsTest, ForkReopensCachedMemoryDescriptor) {
+  poirot::utils::ThreadMetrics metrics;
+  ASSERT_GT(metrics.read_memory_kb(), 0);
+  const pid_t pid = fork();
+  if (pid == 0) {
+    _exit(metrics.read_memory_kb() > 0 ? 0 : 1);
+  }
+  ASSERT_GE(pid, 0);
+  int status = 0;
+  ASSERT_EQ(waitpid(pid, &status, 0), pid);
+  EXPECT_TRUE(WIFEXITED(status));
+  EXPECT_EQ(WEXITSTATUS(status), 0);
+}

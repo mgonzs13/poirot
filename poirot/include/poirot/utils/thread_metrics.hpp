@@ -148,8 +148,9 @@ public:
   int read_num_threads() const;
 
 private:
-  /// @brief Cached descriptor for /proc/self/statm.
-  int statm_fd_ = -1;
+  /// @brief Cached descriptor for /proc/self/statm and its PID.
+  mutable int statm_fd_ = -1;
+  mutable pid_t statm_pid_ = 0;
   /// @brief Per-CPU frequency cache and hit counter.
   mutable std::mutex freq_mutex_;
   mutable std::map<int,

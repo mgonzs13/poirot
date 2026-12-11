@@ -35,6 +35,7 @@ namespace {
 
 struct ThreadIoFd {
   int fd = -1;
+  pid_t pid = -1;
   ~ThreadIoFd() {
     if (fd >= 0) {
       close(fd);
@@ -48,6 +49,7 @@ thread_local ThreadIoFd g_thread_io_fd;
 
 ThreadMetrics::ThreadMetrics() {
   this->statm_fd_ = open("/proc/self/statm", O_RDONLY);
+  this->statm_pid_ = getpid();
 }
 
 ThreadMetrics::~ThreadMetrics() {
@@ -203,6 +205,14 @@ ThreadStatus ThreadMetrics::read_thread_status() const {
 int64_t ThreadMetrics::read_memory_kb() const {
   // /proc/self/statm is a single line of page counts. Keep the descriptor
   // open and pread it; the second field is the resident set size in pages.
+  const pid_t pid = getpid();
+  if (this->statm_fd_ < 0 || this->statm_pid_ != pid) {
+    if (this->statm_fd_ >= 0) {
+      close(this->statm_fd_);
+    }
+    this->statm_fd_ = open("/proc/self/statm", O_RDONLY);
+    this->statm_pid_ = pid;
+  }
   if (this->statm_fd_ < 0) {
     return 0;
   }
@@ -226,9 +236,14 @@ int64_t ThreadMetrics::read_memory_kb() const {
 ThreadIoBytes ThreadMetrics::read_io_bytes() const {
   ThreadIoBytes io_bytes;
 
-  if (g_thread_io_fd.fd < 0) {
+  const pid_t pid = getpid();
+  if (g_thread_io_fd.fd < 0 || g_thread_io_fd.pid != pid) {
+    if (g_thread_io_fd.fd >= 0) {
+      close(g_thread_io_fd.fd);
+    }
     const std::string io_path = SysfsReader::get_thread_status_path("io");
     g_thread_io_fd.fd = open(io_path.c_str(), O_RDONLY);
+    g_thread_io_fd.pid = pid;
   }
   if (g_thread_io_fd.fd < 0) {
     return io_bytes;
