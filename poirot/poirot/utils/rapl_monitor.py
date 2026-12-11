@@ -22,6 +22,15 @@ from poirot.utils.sysfs_reader import SysfsReader
 RAPL_PATH = "/sys/class/powercap/intel-rapl"
 RATE_WINDOW_US = 250_000
 MIN_INTERVAL_US = 20_000.0
+DOMAIN_PREFERENCE = ("core", "package")
+IDLE_MIN_FRACTION = 0.10
+
+QUALITY_OK = 0
+QUALITY_SHORT_INTERVAL = 1
+QUALITY_NESTED = 2
+QUALITY_FREQ_CHANGED = 4
+QUALITY_DOMAIN_FALLBACK = 8
+QUALITY_MULTI_PROCESS = 16
 
 
 @dataclass
@@ -29,8 +38,98 @@ class EnergySnapshot:
     """Point-in-time CPU energy and system busy-time reading."""
 
     energy_uj: float = 0.0
+    package_energy_uj: float = 0.0
     busy_us: float = 0.0
+    time_us: int = 0
     valid: bool = False
+    domain: str = ""
+
+
+class DomainCounter:
+    """Wrap-aware accumulator for one RAPL powercap domain."""
+
+    def __init__(self, fd: int, max_uj: float) -> None:
+        self.fd = fd
+        self.last_uj = 0.0
+        self.max_uj = max_uj
+        self.accumulated_uj = 0.0
+
+    def read(self, fd: int) -> float:
+        """Read the raw counter and return the accumulated delta."""
+        if fd < 0:
+            return -1.0
+
+        try:
+            data = os.pread(fd, 64, 0)
+            current = float(data.decode("ascii", "ignore").strip())
+        except (OSError, ValueError):
+            return -1.0
+        if current <= 0.0:
+            return -1.0
+
+        if self.last_uj > 0.0:
+            if current < self.last_uj:
+                if self.max_uj > 0.0:
+                    self.accumulated_uj += self.max_uj - self.last_uj + current
+            else:
+                self.accumulated_uj += current - self.last_uj
+
+        self.last_uj = current
+        return self.accumulated_uj
+
+    def close(self) -> None:
+        """Close the domain descriptor."""
+        if self.fd >= 0:
+            try:
+                os.close(self.fd)
+            except OSError:
+                pass
+            self.fd = -1
+
+
+class IdleWindow:
+    """Lazy estimator of package energy per wall microsecond while idle."""
+
+    def __init__(self) -> None:
+        self.rate_uj_per_us = 0.0
+        self.initialized = False
+        self.start_time_us = 0
+        self.start_energy_uj = 0.0
+        self.start_busy_us = 0.0
+        self.min_idle_fraction = IDLE_MIN_FRACTION
+
+    def update(
+        self,
+        now_us: int,
+        energy_uj: float,
+        busy_us: float,
+        window_us: int,
+        cpu_count: int,
+    ) -> None:
+        """Refresh the idle rate when a mostly idle window has elapsed."""
+        if not self.initialized:
+            self.initialized = True
+            self.start_time_us = now_us
+            self.start_energy_uj = energy_uj
+            self.start_busy_us = busy_us
+            return
+
+        if now_us - self.start_time_us < window_us:
+            return
+
+        wall_us = now_us - self.start_time_us
+        delta_energy_uj = energy_uj - self.start_energy_uj
+        delta_busy_us = busy_us - self.start_busy_us
+        idle_capacity_us = wall_us * max(1, cpu_count)
+        if (
+            delta_energy_uj > 0.0
+            and delta_busy_us <= self.min_idle_fraction * idle_capacity_us
+        ):
+            self.rate_uj_per_us = delta_energy_uj / wall_us
+
+        self.start_time_us = now_us
+        self.start_energy_uj = energy_uj
+        self.start_busy_us = busy_us
 
 
 class RateWindow:
@@ -48,6 +147,7 @@ class RateWindow:
         energy_uj: float,
         busy_us: float,
         window_us: int,
+        idle_rate_uj_per_us: float = 0.0,
     ) -> None:
         """Refresh the rate when the window has been open for window_us."""
         if self.start_time_us == 0:
@@ -59,7 +159,12 @@ class RateWindow:
         if now_us - self.start_time_us < window_us:
             return
 
-        delta_energy_uj = energy_uj - self.start_energy_uj
+        delta_wall_us = now_us - self.start_time_us
+        delta_energy_uj = (
+            energy_uj
+            - self.start_energy_uj
+            - idle_rate_uj_per_us * delta_wall_us
+        )
         delta_busy_us = busy_us - self.start_busy_us
         if delta_energy_uj > 0.0 and delta_busy_us > 0.0:
             self.rate_uj_per_busy_us = delta_energy_uj / delta_busy_us
@@ -74,54 +179,60 @@ class RaplMonitor:
     Class for monitoring CPU energy consumption via RAPL.
     """
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        rapl_root: str = RAPL_PATH,
+        idle_min_fraction: float = IDLE_MIN_FRACTION,
+    ) -> None:
         """
         Constructor.
+
+        Args:
+            rapl_root: Directory containing the powercap domain entries.
+            idle_min_fraction: Busy fraction below which a window is idle.
         """
         # Mutex for thread-safe RAPL readings
         self._rapl_mutex = threading.Lock()
-        # RAPL package sysfs path (empty string means RAPL is not available)
-        self._rapl_package_path: str = ""
-        # Accumulated energy in microjoules
-        self._accumulated_energy_uj = 0.0
-        # Last RAPL energy value (for delta calculation)
-        self._last_rapl_energy_uj = 0.0
-        # Maximum RAPL energy value before wrap-around
-        self._rapl_max_energy_uj = 0.0
-        # Lazy fallback rate window
+        # Root of the powercap hierarchy (injectable for tests).
+        self._rapl_root: str = rapl_root
+        # Domain name -> sysfs path.
+        self._domain_paths: dict[str, str] = {}
+        # Domain name -> wrap-aware counter.
+        self._counters: dict[str, DomainCounter] = {}
+        # Selected domain name (core preferred, package fallback).
+        self._selected_domain: str = ""
+        # Lazy fallback rate window.
         self._rate_window = RateWindow()
+        # Lazy idle-energy window.
+        self._idle_window = IdleWindow()
+        self._idle_window.min_idle_fraction = idle_min_fraction
+        self._idle_min_fraction = idle_min_fraction
+        self._cpu_count = os.cpu_count() or 1
 
-        # Cached descriptors for the powercap counter and /proc/stat.
-        self._energy_fd = -1
+        # Cached descriptor for /proc/stat.
         self._stat_fd = -1
 
-        self._load_rapl_package_path()
-        self._initialize_rapl_max_energy()
-        self._open_rapl_files()
+        self._domain_paths = self._discover_domains()
+        self._selected_domain = self.select_domain(self._domain_paths)
+        self._stat_fd = self._open_stat_file()
 
     def __del__(self) -> None:
         """Close the cached descriptors."""
         try:
-            if self._energy_fd >= 0:
-                os.close(self._energy_fd)
+            for counter in self._counters.values():
+                counter.close()
             if self._stat_fd >= 0:
                 os.close(self._stat_fd)
-        except OSError:
+        except (OSError, AttributeError):
             pass
 
-    def _open_rapl_files(self) -> None:
-        """Open the cached powercap and /proc/stat descriptors."""
-        if self._energy_fd < 0 and self._rapl_package_path:
-            energy_path = f"{self._rapl_package_path}/energy_uj"
-            try:
-                self._energy_fd = os.open(energy_path, os.O_RDONLY)
-            except OSError:
-                self._energy_fd = -1
-        if self._stat_fd < 0:
-            try:
-                self._stat_fd = os.open("/proc/stat", os.O_RDONLY)
-            except OSError:
-                self._stat_fd = -1
+    @staticmethod
+    def _open_stat_file() -> int:
+        """Open /proc/stat, returning -1 on failure."""
+        try:
+            return os.open("/proc/stat", os.O_RDONLY)
+        except OSError:
+            return -1
 
     @staticmethod
     def attribute_energy(
@@ -168,85 +279,125 @@ class RaplMonitor:
         )
         return busy_jiffies * 1_000_000.0 / clk_tck
 
-    def _load_rapl_package_path(self) -> None:
-        """Load RAPL package path."""
-        with self._rapl_mutex:
-            if not os.path.exists(RAPL_PATH):
-                return
+    @staticmethod
+    def select_domain(domains: dict[str, str]) -> str:
+        """Return the preferred RAPL domain present in ``domains``."""
+        for name in DOMAIN_PREFERENCE:
+            if name in domains:
+                return name
+        return ""
 
-            for entry in os.listdir(RAPL_PATH):
-                domain_path = os.path.join(RAPL_PATH, entry)
-                name_path = os.path.join(domain_path, "name")
+    @staticmethod
+    def dynamic_energy_uj(
+        delta_energy_uj: float,
+        delta_wall_us: float,
+        idle_rate_uj_per_us: float,
+    ) -> float:
+        """Return the non-idle part of a measured energy delta."""
+        return max(
+            0.0, delta_energy_uj - idle_rate_uj_per_us * max(0.0, delta_wall_us)
+        )
 
-                if os.path.exists(name_path):
-                    domain_name = SysfsReader.read_string(name_path)
+    @staticmethod
+    def quality_flags(
+        thread_cpu_delta_us: float,
+        delta_busy_us: float,
+        has_parent: bool,
+        start_cpu_id: int,
+        end_cpu_id: int,
+        domain: str,
+    ) -> int:
+        """Return the bitmask of attribution caveats for one call."""
+        flags = QUALITY_OK
+        if (
+            thread_cpu_delta_us < MIN_INTERVAL_US
+            or delta_busy_us < MIN_INTERVAL_US
+        ):
+            flags |= QUALITY_SHORT_INTERVAL
+        if has_parent:
+            flags |= QUALITY_NESTED
+        if start_cpu_id < 0 or end_cpu_id < 0 or start_cpu_id != end_cpu_id:
+            flags |= QUALITY_FREQ_CHANGED
+        if domain != "core":
+            flags |= QUALITY_DOMAIN_FALLBACK
+        return flags
 
-                    if "package" in domain_name.lower():
-                        self._rapl_package_path = domain_path
-                        break
+    @staticmethod
+    def cpu_cycles(cpu_time_us: float, freq_mhz: float) -> float:
+        """Return approximate cycles from CPU microseconds and MHz."""
+        if cpu_time_us <= 0.0 or freq_mhz <= 0.0:
+            return 0.0
+        return cpu_time_us * freq_mhz
 
-    def _initialize_rapl_max_energy(self) -> None:
-        """Initialize RAPL max energy range for wraparound detection."""
-        with self._rapl_mutex:
-            if not self._rapl_package_path:
-                self._rapl_max_energy_uj = 0.0
-                return
+    def _discover_domains(self) -> dict[str, str]:
+        """Discover package, core, and uncore domains and open their counters."""
+        domains: dict[str, str] = {}
+        if not os.path.isdir(self._rapl_root):
+            return domains
 
-            max_range_path = f"{self._rapl_package_path}/max_energy_range_uj"
+        for entry in sorted(os.listdir(self._rapl_root)):
+            domain_path = os.path.join(self._rapl_root, entry)
+            name_path = os.path.join(domain_path, "name")
+            energy_path = os.path.join(domain_path, "energy_uj")
+            if not os.path.exists(name_path) or not os.path.exists(energy_path):
+                continue
 
-            if os.path.exists(max_range_path):
-                max_val = SysfsReader.read_double(max_range_path)
-                if max_val > 0:
-                    self._rapl_max_energy_uj = max_val
-                    return
-
-            self._rapl_max_energy_uj = 0.0
-
-    def _read_energy_uj_locked(self) -> float:
-        """Read accumulated RAPL energy; caller must hold _rapl_mutex."""
-        if self._energy_fd < 0:
-            self._open_rapl_files()
-        if self._energy_fd < 0:
-            return -1.0
-
-        try:
-            data = os.pread(self._energy_fd, 64, 0)
-            current = float(data.decode("ascii", "ignore").strip())
-        except (OSError, ValueError):
-            return -1.0
-        if current <= 0:
-            return -1.0
-
-        # If we have a previous measurement, accumulate delta (handle wraparound)
-        if self._last_rapl_energy_uj > 0.0:
-            if current < self._last_rapl_energy_uj:
-                # Counter wrapped around
-                if self._rapl_max_energy_uj > 0.0:
-                    self._accumulated_energy_uj += (
-                        self._rapl_max_energy_uj - self._last_rapl_energy_uj + current
-                    )
+            domain_name = SysfsReader.read_string(name_path).strip().lower()
+            if "package" in domain_name:
+                key = "package"
+            elif domain_name == "core":
+                key = "core"
+            elif domain_name == "uncore":
+                key = "uncore"
             else:
-                # Normal case
-                self._accumulated_energy_uj += current - self._last_rapl_energy_uj
+                continue
 
-        self._last_rapl_energy_uj = current
-        return self._accumulated_energy_uj
+            if key in domains:
+                continue
+
+            max_range_path = os.path.join(domain_path, "max_energy_range_uj")
+            max_uj = (
+                SysfsReader.read_double(max_range_path)
+                if os.path.exists(max_range_path)
+                else 0.0
+            )
+            try:
+                fd = os.open(energy_path, os.O_RDONLY)
+            except OSError:
+                continue
+
+            domains[key] = domain_path
+            self._counters[key] = DomainCounter(fd=fd, max_uj=max_uj)
+
+        return domains
+
+    def _read_domain_uj_locked(self, domain: str) -> float:
+        """Read an accumulated domain counter; caller holds _rapl_mutex."""
+        counter = self._counters.get(domain)
+        if counter is None:
+            return -1.0
+        return counter.read(counter.fd)
 
     def read_energy_uj(self) -> float:
         """
         Read accumulated CPU energy consumption in microjoules.
 
         Returns:
-            Accumulated energy consumption in microjoules, or -1.0 when
+            Accumulated selected-domain energy in microjoules, or -1.0 when
             RAPL is unavailable.
         """
         with self._rapl_mutex:
-            return self._read_energy_uj_locked()
+            return self._read_domain_uj_locked(self._selected_domain)
+
+    def read_package_energy_uj(self) -> float:
+        """Read accumulated package-domain energy in microjoules."""
+        with self._rapl_mutex:
+            return self._read_domain_uj_locked("package")
 
     def _read_system_busy_us_locked(self) -> float:
         """Read system busy time from /proc/stat; caller holds _rapl_mutex."""
         if self._stat_fd < 0:
-            self._open_rapl_files()
+            self._stat_fd = self._open_stat_file()
         if self._stat_fd < 0:
             return 0.0
 
@@ -267,21 +418,33 @@ class RaplMonitor:
             Snapshot; `valid` is False when RAPL is unreadable.
         """
         with self._rapl_mutex:
-            energy_uj = self._read_energy_uj_locked()
+            energy_uj = self._read_domain_uj_locked(self._selected_domain)
+            package_uj = self._read_domain_uj_locked("package")
+            now_us = time.monotonic_ns() // 1_000
 
             snapshot = EnergySnapshot(
                 energy_uj=max(0.0, energy_uj),
+                package_energy_uj=max(0.0, package_uj),
                 busy_us=self._read_system_busy_us_locked(),
+                time_us=now_us,
                 valid=energy_uj >= 0.0,
+                domain=self._selected_domain,
             )
 
             if snapshot.valid:
-                now_us = time.monotonic_ns() // 1_000
+                self._idle_window.update(
+                    now_us,
+                    snapshot.energy_uj,
+                    snapshot.busy_us,
+                    RATE_WINDOW_US,
+                    self._cpu_count,
+                )
                 self._rate_window.update(
                     now_us,
                     snapshot.energy_uj,
                     snapshot.busy_us,
                     RATE_WINDOW_US,
+                    self._idle_window.rate_uj_per_us,
                 )
 
             return snapshot
@@ -308,12 +471,18 @@ class RaplMonitor:
 
         delta_energy_uj = end.energy_uj - start.energy_uj
         delta_busy_us = end.busy_us - start.busy_us
+        delta_wall_us = max(0, end.time_us - start.time_us)
 
         with self._rapl_mutex:
             rate_uj_per_busy_us = self._rate_window.rate_uj_per_busy_us
+            idle_rate_uj_per_us = self._idle_window.rate_uj_per_us
+
+        dynamic_energy_uj = self.dynamic_energy_uj(
+            delta_energy_uj, delta_wall_us, idle_rate_uj_per_us
+        )
 
         return self.attribute_energy(
-            delta_energy_uj,
+            dynamic_energy_uj,
             delta_busy_us,
             thread_cpu_delta_us,
             rate_uj_per_busy_us,

@@ -16,6 +16,7 @@
 #define POIROT__UTILS__THREAD_METRICS_HPP_
 
 #include <cstdint>
+#include <string>
 
 namespace poirot {
 namespace utils {
@@ -34,6 +35,12 @@ struct ThreadStatus {
   int64_t mem_kb = 0;
   int64_t ctx_switches = 0;
   int64_t cpu_time_us = 0;
+};
+
+/// @brief CPU the calling thread ran on and its effective frequency.
+struct CpuContext {
+  int cpu_id = -1;
+  double freq_mhz = 0.0;
 };
 
 /**
@@ -70,6 +77,30 @@ public:
    * @return CPU time in microseconds.
    */
   int64_t read_process_cpu_time_us() const;
+
+  /**
+   * @brief Parse a scaling_cur_freq value (kHz) into MHz.
+   * @param text Raw sysfs contents.
+   * @return Frequency in MHz, or 0.0 on parse failure.
+   */
+  static double parse_scaling_freq_khz(const std::string &text);
+
+  /**
+   * @brief Return the CPU the calling thread is running on, or -1.
+   */
+  int read_cpu_id() const;
+
+  /**
+   * @brief Return the effective frequency of a CPU in MHz.
+   * @param cpu_id CPU index, or -1 to use the current CPU.
+   * @return Frequency in MHz, or 0.0 when unavailable.
+   */
+  double read_cpu_freq_mhz(int cpu_id = -1) const;
+
+  /**
+   * @brief Return the CPU id and effective frequency for this thread.
+   */
+  CpuContext read_cpu_context() const;
 
   /**
    * @brief Read resident memory and context switches with one status read.

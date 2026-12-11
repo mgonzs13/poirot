@@ -29,6 +29,14 @@ class IoBytes:
     write_bytes: int = 0
 
 
+@dataclass
+class CpuContext:
+    """CPU the calling thread ran on and its effective frequency."""
+
+    cpu_id: int = -1
+    freq_mhz: float = 0.0
+
+
 class ThreadMetrics:
     """
     Utility class for reading thread-level metrics.
@@ -79,6 +87,59 @@ class ThreadMetrics:
             )
         except (OSError, AttributeError):
             return 0
+
+    @staticmethod
+    def parse_scaling_freq_khz(text: str) -> float:
+        """Parse a scaling_cur_freq value (kHz) into MHz."""
+        try:
+            return float(text.strip()) / 1000.0
+        except (TypeError, ValueError):
+            return 0.0
+
+    def read_cpu_id(self) -> int:
+        """Return the CPU the calling thread is running on, or -1."""
+        try:
+            return int(os.sched_getcpu())
+        except (AttributeError, OSError):
+            return -1
+
+    def read_cpu_freq_mhz(self, cpu_id: int | None = None) -> float:
+        """Return the effective frequency of ``cpu_id`` in MHz."""
+        if cpu_id is None or cpu_id < 0:
+            cpu_id = self.read_cpu_id()
+        if cpu_id < 0:
+            return 0.0
+
+        freq_path = (
+            f"/sys/devices/system/cpu/cpu{cpu_id}/cpufreq/scaling_cur_freq"
+        )
+        try:
+            with open(freq_path, "r") as handle:
+                freq = self.parse_scaling_freq_khz(handle.read())
+            if freq > 0.0:
+                return freq
+        except OSError:
+            pass
+
+        try:
+            with open("/proc/cpuinfo", "r") as handle:
+                in_cpu = False
+                for line in handle:
+                    if line.startswith("processor"):
+                        in_cpu = line.split(":", 1)[1].strip() == str(cpu_id)
+                    elif in_cpu and line.startswith("cpu MHz"):
+                        return float(line.split(":", 1)[1].strip())
+        except (OSError, ValueError, IndexError):
+            pass
+
+        return 0.0
+
+    def read_cpu_context(self) -> CpuContext:
+        """Return the CPU id and effective frequency for this thread."""
+        cpu_id = self.read_cpu_id()
+        if cpu_id < 0:
+            return CpuContext()
+        return CpuContext(cpu_id, self.read_cpu_freq_mhz(cpu_id))
 
     def read_memory_kb(self) -> int:
         """

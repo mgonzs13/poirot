@@ -14,6 +14,9 @@
 
 #include <gtest/gtest.h>
 
+#include <map>
+#include <string>
+
 #include "poirot/utils/rapl_monitor.hpp"
 
 using poirot::utils::RaplMonitor;
@@ -123,8 +126,48 @@ TEST(RaplMonitorTest, CalculateCallEnergyReturnsZeroForInvalidSnapshots) {
 TEST(RaplMonitorTest, CalculateCallEnergyUsesIntervalPath) {
   // Valid snapshots: 1000 uJ over 100 ms busy; thread used 50 ms -> 500 uJ.
   RaplMonitor monitor;
-  poirot::utils::EnergySnapshot start{0.0, 0.0, true};
-  poirot::utils::EnergySnapshot end{1000.0, 100000.0, true};
+  poirot::utils::EnergySnapshot start;
+  start.energy_uj = 0.0;
+  start.busy_us = 0.0;
+  start.valid = true;
+  poirot::utils::EnergySnapshot end;
+  end.energy_uj = 1000.0;
+  end.busy_us = 100000.0;
+  end.valid = true;
   EXPECT_DOUBLE_EQ(monitor.calculate_call_energy_uj(start, end, 50000.0),
+                   500.0);
+}
+
+TEST(RaplMonitorTest, SelectsCoreDomain) {
+  std::map<std::string, std::string> domains{
+      {"package", "/tmp/package"}, {"core", "/tmp/core"}};
+  EXPECT_EQ(RaplMonitor::select_domain(domains), "core");
+}
+
+TEST(RaplMonitorTest, FallsBackToPackageDomain) {
+  std::map<std::string, std::string> domains{{"package", "/tmp/package"}};
+  EXPECT_EQ(RaplMonitor::select_domain(domains), "package");
+}
+
+TEST(RaplMonitorTest, MissingRaplIsInvalid) {
+  RaplMonitor monitor("/tmp/poirot-no-such-rapl");
+  auto snapshot = monitor.read_snapshot();
+  EXPECT_FALSE(snapshot.valid);
+  EXPECT_DOUBLE_EQ(snapshot.energy_uj, 0.0);
+  EXPECT_TRUE(snapshot.domain.empty());
+}
+
+TEST(IdleWindowTest, LearnsIdleRateAndIgnoresBusyWindows) {
+  poirot::utils::IdleWindow window;
+  window.update(0, 1000.0, 1000.0, 250000, 8, 0.10);
+  window.update(250000, 1250.0, 3000.0, 250000, 8, 0.10);
+  EXPECT_DOUBLE_EQ(window.rate_uj_per_us, 0.001);
+  window.update(500000, 3000.0, 2000000.0, 250000, 8, 0.10);
+  EXPECT_DOUBLE_EQ(window.rate_uj_per_us, 0.001);
+}
+
+TEST(RaplMonitorTest, DynamicEnergyNeverNegative) {
+  EXPECT_DOUBLE_EQ(RaplMonitor::dynamic_energy_uj(100.0, 100000.0, 0.01), 0.0);
+  EXPECT_DOUBLE_EQ(RaplMonitor::dynamic_energy_uj(1000.0, 100000.0, 0.005),
                    500.0);
 }

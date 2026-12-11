@@ -19,3 +19,17 @@ float64 co2_ug                        # CO2 emissions in micrograms
 
 int64 child_cpu_time_us               # Child-process CPU time in microseconds
 float64 child_energy_uj               # Child-process attributed CPU energy in microjoules
+
+uint8 QUALITY_OK=0
+uint8 QUALITY_SHORT_INTERVAL=1
+uint8 QUALITY_NESTED=2
+uint8 QUALITY_FREQ_CHANGED=4
+uint8 QUALITY_DOMAIN_FALLBACK=8
+uint8 QUALITY_MULTI_PROCESS=16
+
+int32 cpu_id                          # CPU the thread ran on at the call boundary
+float64 cpu_freq_mhz                  # Effective CPU frequency during the call
+float64 cpu_cycles                    # Approximate CPU cycles for the call
+float64 cpu_energy_exclusive_uj       # CPU energy excluding nested child calls
+uint8 energy_quality_flags            # Bitmask of attribution quality caveats
+string cpu_energy_domain              # RAPL domain used for attribution

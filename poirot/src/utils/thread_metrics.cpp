@@ -13,6 +13,7 @@
 // limitations under the License.
 
 #include <fcntl.h>
+#include <sched.h>
 #include <sys/resource.h>
 #include <time.h>
 #include <unistd.h>
@@ -73,6 +74,86 @@ int64_t ThreadMetrics::read_process_cpu_time_us() const {
                    static_cast<double>(ts.tv_nsec) / 1e3));
   }
   return 0;
+}
+
+double ThreadMetrics::parse_scaling_freq_khz(const std::string &text) {
+  try {
+    size_t parsed = 0;
+    const double khz = std::stod(text, &parsed);
+    if (parsed == 0) {
+      return 0.0;
+    }
+    return khz / 1000.0;
+  } catch (const std::exception &) {
+    return 0.0;
+  }
+}
+
+int ThreadMetrics::read_cpu_id() const {
+  const int cpu = sched_getcpu();
+  return cpu >= 0 ? cpu : -1;
+}
+
+double ThreadMetrics::read_cpu_freq_mhz(int cpu_id) const {
+  if (cpu_id < 0) {
+    cpu_id = this->read_cpu_id();
+  }
+  if (cpu_id < 0) {
+    return 0.0;
+  }
+
+  const std::string freq_path =
+      "/sys/devices/system/cpu/cpu" + std::to_string(cpu_id) +
+      "/cpufreq/scaling_cur_freq";
+  std::ifstream freq_file(freq_path);
+  if (freq_file.is_open()) {
+    std::string text;
+    if (std::getline(freq_file, text)) {
+      const double mhz = this->parse_scaling_freq_khz(text);
+      if (mhz > 0.0) {
+        return mhz;
+      }
+    }
+  }
+
+  std::ifstream cpuinfo("/proc/cpuinfo");
+  if (!cpuinfo.is_open()) {
+    return 0.0;
+  }
+
+  bool in_cpu = false;
+  std::string line;
+  while (std::getline(cpuinfo, line)) {
+    if (line.rfind("processor", 0) == 0) {
+      const size_t colon = line.find(':');
+      if (colon != std::string::npos) {
+        try {
+          in_cpu = std::stoi(line.substr(colon + 1)) == cpu_id;
+        } catch (const std::exception &) {
+          in_cpu = false;
+        }
+      }
+    } else if (in_cpu && line.rfind("cpu MHz", 0) == 0) {
+      const size_t colon = line.find(':');
+      if (colon != std::string::npos) {
+        try {
+          return std::stod(line.substr(colon + 1));
+        } catch (const std::exception &) {
+          return 0.0;
+        }
+      }
+    }
+  }
+
+  return 0.0;
+}
+
+CpuContext ThreadMetrics::read_cpu_context() const {
+  const int cpu_id = this->read_cpu_id();
+  if (cpu_id < 0) {
+    return CpuContext{};
+  }
+  return CpuContext{cpu_id, this->read_cpu_freq_mhz(cpu_id)};
 }
 
 ThreadStatus ThreadMetrics::read_thread_status() const {

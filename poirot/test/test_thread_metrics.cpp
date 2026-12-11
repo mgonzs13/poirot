@@ -113,3 +113,18 @@ TEST(ThreadMetricsTest, IoCountersAreNonNegative) {
   EXPECT_GE(io.read_bytes, 0);
   EXPECT_GE(io.write_bytes, 0);
 }
+
+TEST(ThreadMetricsTest, ParsesScalingFrequency) {
+  EXPECT_DOUBLE_EQ(
+      poirot::utils::ThreadMetrics::parse_scaling_freq_khz("3200000\n"),
+      3200.0);
+  EXPECT_DOUBLE_EQ(
+      poirot::utils::ThreadMetrics::parse_scaling_freq_khz("bad"), 0.0);
+}
+
+TEST(ThreadMetricsTest, CpuContextIsSafeWhenUnavailable) {
+  poirot::utils::ThreadMetrics metrics;
+  auto context = metrics.read_cpu_context();
+  EXPECT_GE(context.cpu_id, -1);
+  EXPECT_GE(context.freq_mhz, 0.0);
+}

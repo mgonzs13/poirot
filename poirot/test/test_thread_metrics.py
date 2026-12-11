@@ -15,7 +15,7 @@
 import os
 import time
 
-from poirot.utils.thread_metrics import ThreadMetrics
+from poirot.utils.thread_metrics import CpuContext, ThreadMetrics
 
 
 def _status_threads() -> int:
@@ -72,3 +72,17 @@ def test_fork_reopens_cached_memory_descriptor():
     _, status = os.waitpid(pid, 0)
     assert os.WIFEXITED(status)
     assert os.WEXITSTATUS(status) == 0
+
+
+def test_parse_scaling_freq_khz():
+    assert ThreadMetrics.parse_scaling_freq_khz("3200000\n") == 3200.0
+    assert ThreadMetrics.parse_scaling_freq_khz("") == 0.0
+    assert ThreadMetrics.parse_scaling_freq_khz("not-a-number") == 0.0
+
+
+def test_cpu_context_is_safe_when_sysfs_is_unavailable():
+    metrics = ThreadMetrics()
+    context = metrics.read_cpu_context()
+    assert isinstance(context, CpuContext)
+    assert context.cpu_id >= -1
+    assert context.freq_mhz >= 0.0

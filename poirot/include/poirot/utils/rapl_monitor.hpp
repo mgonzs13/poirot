@@ -15,8 +15,12 @@
 #ifndef POIROT__UTILS__RAPL_MONITOR_HPP_
 #define POIROT__UTILS__RAPL_MONITOR_HPP_
 
+#include <unistd.h>
+
 #include <chrono>
 #include <cstdint>
+#include <map>
+#include <memory>
 #include <mutex>
 #include <string>
 
@@ -30,12 +34,83 @@ constexpr char RAPL_PATH[] = "/sys/class/powercap/intel-rapl";
  * @brief Point-in-time CPU energy and system busy-time reading.
  */
 struct EnergySnapshot {
-  /// @brief Accumulated package energy in microjoules (wrap-handled).
+  /// @brief Accumulated selected-domain energy in microjoules (wrap-handled).
   double energy_uj = 0.0;
+  /// @brief Accumulated package-domain energy in microjoules.
+  double package_energy_uj = 0.0;
   /// @brief Cumulative system busy CPU time in microseconds.
   double busy_us = 0.0;
+  /// @brief Steady-clock timestamp in microseconds.
+  int64_t time_us = 0;
   /// @brief False when RAPL is unavailable or unreadable.
   bool valid = false;
+  /// @brief Selected domain name ("core", "package", or empty).
+  std::string domain;
+};
+
+/**
+ * @struct DomainCounter
+ * @brief Wrap-aware accumulator for one RAPL powercap domain.
+ *
+ * Owns a file descriptor, so copy and assignment are deleted.
+ */
+struct DomainCounter {
+  /// @brief Cached energy_uj descriptor.
+  int fd = -1;
+  /// @brief Last raw counter value in microjoules.
+  double last_uj = 0.0;
+  /// @brief Maximum counter value before wrap-around.
+  double max_uj = 0.0;
+  /// @brief Accumulated counter delta in microjoules.
+  double accumulated_uj = 0.0;
+
+  DomainCounter() = default;
+  DomainCounter(const DomainCounter &) = delete;
+  DomainCounter &operator=(const DomainCounter &) = delete;
+
+  ~DomainCounter() {
+    if (this->fd >= 0) {
+      close(this->fd);
+    }
+  }
+
+  /**
+   * @brief Read the raw counter and return the accumulated delta.
+   * @param descriptor Open energy_uj descriptor.
+   * @return Accumulated microjoules, or -1.0 on failure.
+   */
+  double read(int descriptor);
+};
+
+/**
+ * @struct IdleWindow
+ * @brief Lazy estimator of package energy per wall microsecond while idle.
+ */
+struct IdleWindow {
+  /// @brief Idle energy per wall microsecond in uJ/us.
+  double rate_uj_per_us = 0.0;
+  /// @brief True once the window has been initialized.
+  bool initialized = false;
+  /// @brief Window start time in us.
+  int64_t start_time_us = 0;
+  /// @brief Accumulated energy at window start in uJ.
+  double start_energy_uj = 0.0;
+  /// @brief System busy time at window start in us.
+  double start_busy_us = 0.0;
+  /// @brief Busy fraction below which a window counts as idle.
+  double min_idle_fraction = 0.10;
+
+  /**
+   * @brief Refresh the idle rate when a mostly idle window has elapsed.
+   * @param now_us Current steady-clock time in microseconds.
+   * @param energy_uj Current accumulated energy in microjoules.
+   * @param busy_us Current cumulative system busy time in microseconds.
+   * @param window_us Window duration in microseconds.
+   * @param cpu_count Number of online CPUs.
+   * @param min_idle_fraction Busy fraction below which the window is idle.
+   */
+  void update(int64_t now_us, double energy_uj, double busy_us,
+              int64_t window_us, int cpu_count, double min_idle_fraction);
 };
 
 /**
@@ -67,10 +142,18 @@ struct RateWindow {
    * @param energy_uj Current accumulated energy in microjoules.
    * @param busy_us Current cumulative system busy time in microseconds.
    * @param window_us Window duration in microseconds.
+   * @param idle_rate_uj_per_us Idle energy per wall microsecond.
    */
   void update(int64_t now_us, double energy_uj, double busy_us,
-              int64_t window_us);
+              int64_t window_us, double idle_rate_uj_per_us = 0.0);
 };
+
+static constexpr uint8_t QUALITY_OK = 0;
+static constexpr uint8_t QUALITY_SHORT_INTERVAL = 1;
+static constexpr uint8_t QUALITY_NESTED = 2;
+static constexpr uint8_t QUALITY_FREQ_CHANGED = 4;
+static constexpr uint8_t QUALITY_DOMAIN_FALLBACK = 8;
+static constexpr uint8_t QUALITY_MULTI_PROCESS = 16;
 
 /**
  * @class EnergyMonitor
@@ -83,8 +166,48 @@ class RaplMonitor {
 public:
   /**
    * @brief Constructor.
+   * @param rapl_root Directory containing the powercap domain entries.
    */
-  RaplMonitor();
+  explicit RaplMonitor(std::string rapl_root = RAPL_PATH);
+
+  /**
+   * @brief Return the preferred RAPL domain present in the map.
+   * @param domains Domain name -> sysfs path.
+   * @return "core" when present, otherwise "package", otherwise empty.
+   */
+  static std::string
+  select_domain(const std::map<std::string, std::string> &domains);
+
+  /**
+   * @brief Return the non-idle part of a measured energy delta.
+   * @param delta_energy_uj Measured energy delta in microjoules.
+   * @param delta_wall_us Wall time of the interval in microseconds.
+   * @param idle_rate_uj_per_us Idle energy per wall microsecond.
+   * @return Dynamic energy in microjoules (never negative).
+   */
+  static double dynamic_energy_uj(double delta_energy_uj,
+                                  double delta_wall_us,
+                                  double idle_rate_uj_per_us);
+
+  /**
+   * @brief Return the bitmask of attribution caveats for one call.
+   * @param thread_cpu_delta_us Thread CPU time of the call.
+   * @param delta_busy_us System busy-time delta of the call.
+   * @param has_parent True when the call is nested.
+   * @param start_cpu_id CPU at call start.
+   * @param end_cpu_id CPU at call end.
+   * @param domain Selected RAPL domain.
+   * @return Bitmask of QUALITY_* flags.
+   */
+  static uint8_t quality_flags(double thread_cpu_delta_us,
+                               double delta_busy_us, bool has_parent,
+                               int start_cpu_id, int end_cpu_id,
+                               const std::string &domain);
+
+  /**
+   * @brief Return approximate cycles from CPU microseconds and MHz.
+   */
+  static double cpu_cycles(double cpu_time_us, double freq_mhz);
 
   /**
    * @brief Destructor; closes the cached powercap and /proc/stat descriptors.
@@ -92,10 +215,16 @@ public:
   ~RaplMonitor();
 
   /**
-   * @brief Read accumulated CPU energy consumption in microjoules.
-   * @return Accumulated energy consumption in microjoules.
+   * @brief Read accumulated selected-domain energy in microjoules.
+   * @return Accumulated energy consumption in microjoules, or -1.0.
    */
   double read_energy_uj();
+
+  /**
+   * @brief Read accumulated package-domain energy in microjoules.
+   * @return Accumulated package energy in microjoules, or -1.0.
+   */
+  double read_package_energy_uj();
 
   /// @brief Minimum interval for the measured attribution path (20 ms).
   static constexpr double MIN_INTERVAL_US = 20000.0;
@@ -154,50 +283,50 @@ public:
 
 protected:
   /**
-   * @brief Load RAPL package path.
+   * @brief Discover package/core/uncore domains and open their counters.
+   * @return Domain name -> sysfs path.
    */
-  void load_rapl_package_path();
+  std::map<std::string, std::string> discover_domains();
 
   /**
-   * @brief Open the cached powercap and /proc/stat descriptors.
+   * @brief Open /proc/stat, returning -1 on failure.
    */
-  void open_rapl_files();
-
-  /**
-   * @brief Initialize maximum RAPL energy value.
-   */
-  void initialize_rapl_max_energy();
+  int open_stat_file() const;
 
 private:
   /// @brief Lazy fallback rate window.
   RateWindow rate_window_;
+  /// @brief Lazy idle-energy window.
+  IdleWindow idle_window_;
   /// @brief Rate window duration in microseconds.
   static constexpr int64_t RATE_WINDOW_US = 250000;
+  /// @brief Online CPU count.
+  int cpu_count_ = 1;
 
   /**
-   * @brief Read accumulated RAPL energy; caller must hold rapl_mutex_.
+   * @brief Read an accumulated domain counter; caller holds rapl_mutex_.
+   * @param domain Domain name.
    * @return Accumulated energy in uJ, or -1.0 when unavailable.
    */
-  double read_energy_uj_locked();
+  double read_domain_uj_locked(const std::string &domain);
 
   /**
    * @brief Read system busy time from /proc/stat; caller holds rapl_mutex_.
    * @return Cumulative busy time in microseconds, or 0.0 on failure.
    */
-  double read_system_busy_us_locked() const;
+  double read_system_busy_us_locked();
 
   /// @brief Mutex for thread-safe RAPL readings
   mutable std::mutex rapl_mutex_;
-  /// @brief RAPL package path
-  std::string rapl_package_path_;
-  /// @brief Accumulated energy in microjoules
-  double accumulated_energy_uj_ = 0.0;
-  /// @brief Last RAPL energy value (for delta calculation)
-  double last_rapl_energy_uj_ = 0.0;
-  /// @brief Maximum RAPL energy value before wrap-around
-  double rapl_max_energy_uj_ = 0.0;
-  /// @brief Cached descriptors for energy_uj and /proc/stat
-  int energy_fd_ = -1;
+  /// @brief Root of the powercap hierarchy.
+  std::string rapl_root_;
+  /// @brief Domain name -> sysfs path.
+  std::map<std::string, std::string> domain_paths_;
+  /// @brief Domain name -> wrap-aware counter.
+  std::map<std::string, std::unique_ptr<DomainCounter>> counters_;
+  /// @brief Selected domain name (core preferred).
+  std::string selected_domain_;
+  /// @brief Cached descriptor for /proc/stat.
   int stat_fd_ = -1;
 };
 
