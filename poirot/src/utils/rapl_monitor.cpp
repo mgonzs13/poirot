@@ -42,6 +42,14 @@ RaplMonitor::RaplMonitor(std::string rapl_root, std::string cpu_root)
   if (this->cpu_count_ < 1) {
     this->cpu_count_ = 1;
   }
+  for (int cpu = 0; cpu < this->cpu_count_; ++cpu) {
+    std::ifstream freq_file(this->cpu_root_ + "/cpu" + std::to_string(cpu) +
+                            "/cpufreq/cpuinfo_max_freq");
+    long freq = 0;
+    if (freq_file.is_open() && (freq_file >> freq) && freq > 0) {
+      this->host_max_freq_khz_ = std::max(this->host_max_freq_khz_, freq);
+    }
+  }
   this->domain_paths_ = this->discover_domains();
   this->selected_domain_ = this->select_domain(this->domain_paths_);
   this->stat_fd_ = this->open_stat_file();
@@ -356,6 +364,15 @@ std::tuple<int, int, bool> RaplMonitor::topology_for_cpu(int cpu_id) {
                                  "/topology/core_type");
     if (core_type_file.is_open()) {
       core_type_file >> core_type;
+    } else if (this->host_max_freq_khz_ > 0) {
+      std::ifstream freq_file(this->cpu_root_ + "/cpu" +
+                              std::to_string(cpu_id) +
+                              "/cpufreq/cpuinfo_max_freq");
+      long freq = 0;
+      if (freq_file.is_open() && (freq_file >> freq) && freq > 0) {
+        core_type =
+            freq < static_cast<long>(0.85 * this->host_max_freq_khz_) ? 1 : 2;
+      }
     }
     std::ifstream siblings_file(this->cpu_root_ + "/cpu" +
                                 std::to_string(cpu_id) +

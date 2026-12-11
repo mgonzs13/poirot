@@ -301,3 +301,19 @@ def test_topology_cache_is_reused(tmp_path, monkeypatch):
     monitor.read_snapshot()
     monitor.read_snapshot()
     assert monitor.topology_cache_size == 1
+
+
+def test_core_type_falls_back_to_max_frequency(tmp_path, monkeypatch):
+    _fake_rapl(tmp_path, ["package-0", "core"])
+    cpu_root = tmp_path / "cpus"
+    for cpu, freq in ((0, 5600000), (1, 4000000)):
+        topology = cpu_root / f"cpu{cpu}" / "topology"
+        topology.mkdir(parents=True)
+        (topology / "physical_package_id").write_text("0\n")
+        cpufreq = cpu_root / f"cpu{cpu}" / "cpufreq"
+        cpufreq.mkdir(parents=True)
+        (cpufreq / "cpuinfo_max_freq").write_text(f"{freq}\n")
+    monkeypatch.setattr(RaplMonitor, "_read_cpu_id", staticmethod(lambda: 1))
+    monitor = RaplMonitor(str(tmp_path), cpu_root=str(cpu_root))
+    assert monitor._core_type(0) == 2
+    assert monitor._core_type(1) == 1

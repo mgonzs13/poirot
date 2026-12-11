@@ -234,6 +234,8 @@ class RaplMonitor:
         self._rapl_root: str = rapl_root
         self._cpu_root: str = cpu_root
         self._package_ids: list[int] = []
+        self._host_max_freq_khz = 0
+        self._host_max_freq_khz = self._detect_host_max_freq()
         self._topology_cache: dict[int, tuple[int, int, bool, int]] = {}
         self._busy_cache: dict[int, tuple[int, float]] = {}
         self._package_cache: tuple[int, float] = (0, 0.0)
@@ -531,6 +533,26 @@ class RaplMonitor:
         self._topology_cache[cpu_id] = topology
         return (topology[0], topology[1], topology[2])
 
+    def _detect_host_max_freq(self) -> int:
+        """Return the highest cpuinfo_max_freq across online CPUs."""
+        try:
+            entries = os.listdir(self._cpu_root)
+        except OSError:
+            return 0
+        maximum = 0
+        for entry in entries:
+            if not entry.startswith("cpu"):
+                continue
+            path = os.path.join(
+                self._cpu_root, entry, "cpufreq", "cpuinfo_max_freq"
+            )
+            try:
+                with open(path, "r") as handle:
+                    maximum = max(maximum, int(handle.read().strip()))
+            except (OSError, ValueError):
+                continue
+        return maximum
+
     def _core_type(self, cpu_id: int) -> int:
         """Return the hybrid core type (1 = E-core, 2 = P-core), or -1."""
         if cpu_id < 0:
@@ -542,7 +564,21 @@ class RaplMonitor:
             with open(path, "r") as handle:
                 return int(handle.read().strip())
         except (OSError, ValueError):
-            return -1
+            pass
+        if self._host_max_freq_khz > 0:
+            freq_path = os.path.join(
+                self._cpu_root,
+                f"cpu{cpu_id}",
+                "cpufreq",
+                "cpuinfo_max_freq",
+            )
+            try:
+                with open(freq_path, "r") as handle:
+                    freq = int(handle.read().strip())
+                return 1 if freq < 0.85 * self._host_max_freq_khz else 2
+            except (OSError, ValueError):
+                pass
+        return -1
 
     def _smt_enabled(self, cpu_id: int) -> bool:
         """Return True when the CPU has more than one SMT sibling."""

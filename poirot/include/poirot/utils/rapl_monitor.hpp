@@ -444,6 +444,8 @@ private:
   std::string cpu_root_;
   /// @brief Package ids in discovery order.
   std::vector<int> package_ids_;
+  /// @brief Highest cpuinfo_max_freq across CPUs (kHz).
+  long host_max_freq_khz_ = 0;
   /// @brief Domain name -> sysfs paths (one per package for core/package).
   std::map<std::string, std::vector<std::string>> domain_paths_;
   /// @brief Domain name -> wrap-aware counters.
