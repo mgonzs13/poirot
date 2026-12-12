@@ -176,6 +176,14 @@ TEST(IdleWindowTest, LearnsIdleRateAndIgnoresBusyWindows) {
   EXPECT_DOUBLE_EQ(window.rate_uj_per_us, 0.001);
 }
 
+TEST(IdleWindowTest, IgnoresCallbackDutyCycle) {
+  poirot::utils::IdleWindow window;
+  window.update(0, 1000.0, 1000.0, 250000, 8, 0.001, 0.0);
+  // 3% process CPU is a 100 Hz / 0.3 ms callback, not idle.
+  window.update(250000, 1250.0, 2000000.0, 250000, 8, 0.001, 7500.0);
+  EXPECT_DOUBLE_EQ(window.rate_uj_per_us, 0.0);
+}
+
 TEST(RaplMonitorTest, DynamicEnergyNeverNegative) {
   EXPECT_DOUBLE_EQ(RaplMonitor::dynamic_energy_uj(100.0, 100000.0, 0.01), 0.0);
   EXPECT_DOUBLE_EQ(RaplMonitor::dynamic_energy_uj(1000.0, 100000.0, 0.005),

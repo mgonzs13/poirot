@@ -112,6 +112,16 @@ public:
   uint64_t frequency_cache_hits() const;
 
   /**
+   * @brief Return the number of memory-value cache hits (test observability).
+   */
+  uint64_t memory_cache_hits() const;
+
+  /**
+   * @brief Return the number of I/O-value cache hits (test observability).
+   */
+  uint64_t io_cache_hits() const;
+
+  /**
    * @brief Read resident memory and context switches with one status read.
    * @return Combined snapshot.
    */
@@ -157,6 +167,15 @@ private:
                    std::pair<double, std::chrono::steady_clock::time_point>>
       freq_cache_;
   mutable uint64_t freq_cache_hits_ = 0;
+  /// @brief Optional value caches for the slow /proc metrics.
+  int64_t metric_cache_us_ = 0;
+  mutable std::mutex metric_mutex_;
+  mutable std::chrono::steady_clock::time_point memory_cache_time_{};
+  mutable int64_t memory_cache_kb_ = 0;
+  mutable uint64_t memory_cache_hits_ = 0;
+  mutable std::chrono::steady_clock::time_point io_cache_time_{};
+  mutable ThreadIoBytes io_cache_;
+  mutable uint64_t io_cache_hits_ = 0;
 };
 
 } // namespace utils

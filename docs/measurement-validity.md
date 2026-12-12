@@ -21,7 +21,7 @@ On a multi-package host, totals are summed across packages. Attribution uses the
 
 ## Idle-subtracted dynamic energy
 
-RAPL package/core counters include static and leakage power. POIROT learns an idle energy rate from windows in which the _profiled process_ used little CPU, so a single busy core on a small host does not block calibration. It subtracts the learned baseline before attributing a call:
+RAPL package/core counters include static and leakage power. POIROT learns an idle energy rate from windows in which the _profiled process_ was genuinely idle. The default threshold is **0.1% of wall time**; `POIROT_IDLE_MIN_FRACTION` overrides it. A 3–5% duty callback must not be classified as idle, or its energy is folded into the baseline and then subtracted. It subtracts the learned baseline before attributing a call:
 
 ```text
 dynamic_energy = max(0, measured_delta - idle_rate * delta_wall_time)
@@ -29,7 +29,11 @@ dynamic_energy = max(0, measured_delta - idle_rate * delta_wall_time)
 
 The remaining dynamic energy is allocated by the call's share of system busy time. This is a first-order model. It assumes that a busy CPU-microsecond costs the same on every active core and that the idle rate is stable over the run. It is not a substitute for an external power meter, and it does not make overlapping calls separable.
 
-For short calls, the 250 ms fallback rate is also idle-subtracted. A call below the RAPL counter resolution is still a window-level estimate, not a per-call measurement.
+For short calls, the 250 ms fallback rate is also idle-subtracted. A call below the RAPL counter resolution is still a window-level estimate, not a per-call measurement. Low-duty callbacks are especially sensitive: the fallback rate is a window estimate, not a per-call measurement.
+
+## Caching
+
+The frequency read and the `/proc` descriptors are cached. `POIROT_METRIC_CACHE_US` additionally caches the memory and I/O **values** for the given TTL (microseconds). It is disabled by default, because a cached value turns per-call memory/I/O deltas into window-level values. Enable it only for high-rate workloads where that trade-off is acceptable. The RAPL counters and busy-time snapshots have their own short caches; they are not affected by this option.
 
 ## Energy quality flags
 

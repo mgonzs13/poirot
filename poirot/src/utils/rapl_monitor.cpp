@@ -44,6 +44,14 @@ RaplMonitor::RaplMonitor(std::string rapl_root, std::string cpu_root,
       !energy_scope.empty() ? energy_scope
                             : (scope_env != nullptr ? scope_env : "package");
   this->energy_scope_ = scope == "thread" ? "thread" : "package";
+  const char *idle_env = std::getenv("POIROT_IDLE_MIN_FRACTION");
+  if (idle_env != nullptr && idle_env[0] != '\0') {
+    char *end = nullptr;
+    const double value = std::strtod(idle_env, &end);
+    if (end != idle_env && value >= 0.0 && value <= 1.0) {
+      this->idle_window_.min_idle_fraction = value;
+    }
+  }
   this->cpu_count_ = static_cast<int>(sysconf(_SC_NPROCESSORS_ONLN));
   if (this->cpu_count_ < 1) {
     this->cpu_count_ = 1;
@@ -199,9 +207,9 @@ void IdleWindow::update(int64_t now_us, double energy_uj, double busy_us,
   const double delta_process_cpu_us = process_cpu_us - this->start_process_cpu_us;
   (void)busy_us;
   (void)cpu_count;
-  (void)min_idle_fraction;
-  if (delta_energy_uj > 0.0 &&
-      delta_process_cpu_us <= 0.20 * static_cast<double>(wall_us)) {
+  const double busy_fraction =
+      wall_us > 0 ? delta_process_cpu_us / static_cast<double>(wall_us) : 1.0;
+  if (delta_energy_uj > 0.0 && busy_fraction <= min_idle_fraction) {
     this->rate_uj_per_us =
         delta_energy_uj / static_cast<double>(wall_us);
   }

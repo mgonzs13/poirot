@@ -123,7 +123,7 @@ struct IdleWindow {
   /// @brief System busy time at window start in us.
   double start_busy_us = 0.0;
   /// @brief Busy fraction below which a window counts as idle.
-  double min_idle_fraction = 0.10;
+  double min_idle_fraction = 0.001;
   /// @brief Process CPU time at window start in microseconds.
   double start_process_cpu_us = 0.0;
 

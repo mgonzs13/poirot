@@ -48,6 +48,14 @@ thread_local ThreadIoFd g_thread_io_fd;
 } // namespace
 
 ThreadMetrics::ThreadMetrics() {
+  const char *cache = std::getenv("POIROT_METRIC_CACHE_US");
+  if (cache != nullptr && cache[0] != '\0') {
+    char *end = nullptr;
+    const long long value = std::strtoll(cache, &end, 10);
+    if (end != cache && value > 0) {
+      this->metric_cache_us_ = value;
+    }
+  }
   this->statm_fd_ = open("/proc/self/statm", O_RDONLY);
   this->statm_pid_ = getpid();
 }
@@ -179,6 +187,16 @@ uint64_t ThreadMetrics::frequency_cache_hits() const {
   return this->freq_cache_hits_;
 }
 
+uint64_t ThreadMetrics::memory_cache_hits() const {
+  std::lock_guard<std::mutex> lock(this->metric_mutex_);
+  return this->memory_cache_hits_;
+}
+
+uint64_t ThreadMetrics::io_cache_hits() const {
+  std::lock_guard<std::mutex> lock(this->metric_mutex_);
+  return this->io_cache_hits_;
+}
+
 CpuContext ThreadMetrics::read_cpu_context() const {
   const int cpu_id = this->read_cpu_id();
   if (cpu_id < 0) {
@@ -203,8 +221,20 @@ ThreadStatus ThreadMetrics::read_thread_status() const {
 }
 
 int64_t ThreadMetrics::read_memory_kb() const {
+  const auto now = std::chrono::steady_clock::now();
+  if (this->metric_cache_us_ > 0) {
+    std::lock_guard<std::mutex> lock(this->metric_mutex_);
+    if (this->memory_cache_kb_ > 0 &&
+        std::chrono::duration_cast<std::chrono::microseconds>(
+            now - this->memory_cache_time_).count() < this->metric_cache_us_) {
+      ++this->memory_cache_hits_;
+      return this->memory_cache_kb_;
+    }
+  }
+
   // /proc/self/statm is a single line of page counts. Keep the descriptor
   // open and pread it; the second field is the resident set size in pages.
+  int64_t value = 0;
   const pid_t pid = getpid();
   if (this->statm_fd_ < 0 || this->statm_pid_ != pid) {
     if (this->statm_fd_ >= 0) {
@@ -213,29 +243,41 @@ int64_t ThreadMetrics::read_memory_kb() const {
     this->statm_fd_ = open("/proc/self/statm", O_RDONLY);
     this->statm_pid_ = pid;
   }
-  if (this->statm_fd_ < 0) {
-    return 0;
+  if (this->statm_fd_ >= 0) {
+    char buffer[128] = {0};
+    const ssize_t bytes = pread(this->statm_fd_, buffer, sizeof(buffer) - 1, 0);
+    if (bytes > 0) {
+      int64_t total_pages = 0;
+      int64_t resident_pages = 0;
+      if (std::sscanf(buffer, "%ld %ld", &total_pages, &resident_pages) == 2) {
+        const int64_t page_kb =
+            static_cast<int64_t>(sysconf(_SC_PAGESIZE)) / 1024;
+        value = resident_pages * page_kb;
+      }
+    }
   }
 
-  char buffer[128] = {0};
-  const ssize_t bytes = pread(this->statm_fd_, buffer, sizeof(buffer) - 1, 0);
-  if (bytes <= 0) {
-    return 0;
+  if (this->metric_cache_us_ > 0) {
+    std::lock_guard<std::mutex> lock(this->metric_mutex_);
+    this->memory_cache_time_ = now;
+    this->memory_cache_kb_ = value;
   }
-
-  int64_t total_pages = 0;
-  int64_t resident_pages = 0;
-  if (std::sscanf(buffer, "%ld %ld", &total_pages, &resident_pages) != 2) {
-    return 0;
-  }
-
-  const int64_t page_kb = static_cast<int64_t>(sysconf(_SC_PAGESIZE)) / 1024;
-  return resident_pages * page_kb;
+  return value;
 }
 
 ThreadIoBytes ThreadMetrics::read_io_bytes() const {
-  ThreadIoBytes io_bytes;
+  const auto now = std::chrono::steady_clock::now();
+  if (this->metric_cache_us_ > 0) {
+    std::lock_guard<std::mutex> lock(this->metric_mutex_);
+    if (this->io_cache_time_ != std::chrono::steady_clock::time_point{} &&
+        std::chrono::duration_cast<std::chrono::microseconds>(
+            now - this->io_cache_time_).count() < this->metric_cache_us_) {
+      ++this->io_cache_hits_;
+      return this->io_cache_;
+    }
+  }
 
+  ThreadIoBytes io_bytes;
   const pid_t pid = getpid();
   if (g_thread_io_fd.fd < 0 || g_thread_io_fd.pid != pid) {
     if (g_thread_io_fd.fd >= 0) {
@@ -245,25 +287,27 @@ ThreadIoBytes ThreadMetrics::read_io_bytes() const {
     g_thread_io_fd.fd = open(io_path.c_str(), O_RDONLY);
     g_thread_io_fd.pid = pid;
   }
-  if (g_thread_io_fd.fd < 0) {
-    return io_bytes;
+  if (g_thread_io_fd.fd >= 0) {
+    char buffer[512] = {0};
+    const ssize_t bytes =
+        pread(g_thread_io_fd.fd, buffer, sizeof(buffer) - 1, 0);
+    if (bytes > 0) {
+      const char *read_ptr = std::strstr(buffer, "read_bytes:");
+      const char *write_ptr = std::strstr(buffer, "write_bytes:");
+      if (read_ptr != nullptr) {
+        io_bytes.read_bytes = std::strtoll(read_ptr + 11, nullptr, 10);
+      }
+      if (write_ptr != nullptr) {
+        io_bytes.write_bytes = std::strtoll(write_ptr + 12, nullptr, 10);
+      }
+    }
   }
 
-  char buffer[512] = {0};
-  const ssize_t bytes = pread(g_thread_io_fd.fd, buffer, sizeof(buffer) - 1, 0);
-  if (bytes <= 0) {
-    return io_bytes;
+  if (this->metric_cache_us_ > 0) {
+    std::lock_guard<std::mutex> lock(this->metric_mutex_);
+    this->io_cache_time_ = now;
+    this->io_cache_ = io_bytes;
   }
-
-  const char *read_ptr = std::strstr(buffer, "read_bytes:");
-  const char *write_ptr = std::strstr(buffer, "write_bytes:");
-  if (read_ptr != nullptr) {
-    io_bytes.read_bytes = std::strtoll(read_ptr + 11, nullptr, 10);
-  }
-  if (write_ptr != nullptr) {
-    io_bytes.write_bytes = std::strtoll(write_ptr + 12, nullptr, 10);
-  }
-
   return io_bytes;
 }
 

@@ -105,3 +105,18 @@ def test_frequency_cache_avoids_repeated_open(monkeypatch):
     assert metrics.read_cpu_freq_mhz(3) == 3000.0
     assert metrics.read_cpu_freq_mhz(3) == 3000.0
     assert calls["count"] == 1
+
+
+def test_metric_value_caches_hit_within_ttl(monkeypatch):
+    monkeypatch.setenv("POIROT_METRIC_CACHE_US", "1000000")
+    metrics = ThreadMetrics()
+    memory = metrics.read_memory_kb()
+    memory_hits = metrics.memory_cache_hits()
+    assert metrics.read_memory_kb() == memory
+    assert metrics.memory_cache_hits() > memory_hits
+
+    io = metrics.read_io_bytes()
+    io_hits = metrics.io_cache_hits()
+    again = metrics.read_io_bytes()
+    assert again.read_bytes == io.read_bytes
+    assert metrics.io_cache_hits() > io_hits

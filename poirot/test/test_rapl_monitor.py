@@ -212,7 +212,7 @@ def test_sums_multiple_packages(tmp_path):
 def test_idle_window_learns_with_high_system_busy_low_process():
     window = IdleWindow()
     window.update(0, 1000.0, 1000.0, RATE_WINDOW_US, 8, 0.0)
-    window.update(250_000, 1250.0, 2_000_000.0, RATE_WINDOW_US, 8, 10_000.0)
+    window.update(250_000, 1250.0, 2_000_000.0, RATE_WINDOW_US, 8, 100.0)
     assert window.rate_uj_per_us == pytest.approx(0.001)
 
 
@@ -351,3 +351,17 @@ def test_energy_scope_uses_package_busy(tmp_path):
     assert thread_monitor.calculate_call_energy_uj(
         start, end, 50000.0
     ) == pytest.approx(1000.0)
+
+
+def test_idle_window_ignores_callback_duty_cycle():
+    window = IdleWindow()
+    window.update(0, 1000.0, 1000.0, RATE_WINDOW_US, 8, 0.0)
+    # 3% process CPU is a 100 Hz / 0.3 ms callback, not idle.
+    window.update(250_000, 1250.0, 2_000_000.0, RATE_WINDOW_US, 8, 7_500.0)
+    assert window.rate_uj_per_us == 0.0
+
+
+def test_idle_fraction_env_override(tmp_path, monkeypatch):
+    monkeypatch.setenv("POIROT_IDLE_MIN_FRACTION", "0.02")
+    monitor = RaplMonitor(str(tmp_path))
+    assert monitor._idle_window.min_idle_fraction == pytest.approx(0.02)

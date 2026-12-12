@@ -15,6 +15,7 @@
 #include <gtest/gtest.h>
 
 #include <chrono>
+#include <cstdlib>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -153,4 +154,22 @@ TEST(ThreadMetricsTest, ForkReopensCachedMemoryDescriptor) {
   ASSERT_EQ(waitpid(pid, &status, 0), pid);
   EXPECT_TRUE(WIFEXITED(status));
   EXPECT_EQ(WEXITSTATUS(status), 0);
+}
+
+
+TEST(ThreadMetricsTest, MetricValueCachesHitWithinTtl) {
+  setenv("POIROT_METRIC_CACHE_US", "1000000", 1);
+  poirot::utils::ThreadMetrics metrics;
+  const int64_t mem1 = metrics.read_memory_kb();
+  const uint64_t mem_hits = metrics.memory_cache_hits();
+  const int64_t mem2 = metrics.read_memory_kb();
+  EXPECT_EQ(mem1, mem2);
+  EXPECT_GT(metrics.memory_cache_hits(), mem_hits);
+
+  const auto io1 = metrics.read_io_bytes();
+  const uint64_t io_hits = metrics.io_cache_hits();
+  const auto io2 = metrics.read_io_bytes();
+  EXPECT_EQ(io1.read_bytes, io2.read_bytes);
+  EXPECT_GT(metrics.io_cache_hits(), io_hits);
+  unsetenv("POIROT_METRIC_CACHE_US");
 }

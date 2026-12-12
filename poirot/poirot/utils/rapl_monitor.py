@@ -24,7 +24,7 @@ RAPL_PATH = "/sys/class/powercap/intel-rapl"
 RATE_WINDOW_US = 250_000
 MIN_INTERVAL_US = 20_000.0
 DOMAIN_PREFERENCE = ("core", "package")
-IDLE_MIN_FRACTION = 0.10
+IDLE_MIN_FRACTION = 0.001
 
 QUALITY_OK = 0
 QUALITY_SHORT_INTERVAL = 1
@@ -149,7 +149,7 @@ class IdleWindow:
         delta_process_cpu_us = process_cpu_us - self.start_process_cpu_us
         if (
             delta_energy_uj > 0.0
-            and delta_process_cpu_us <= 0.20 * wall_us
+            and delta_process_cpu_us <= self.min_idle_fraction * wall_us
         ):
             self.rate_uj_per_us = delta_energy_uj / wall_us
 
@@ -238,6 +238,14 @@ class RaplMonitor:
         self._cpu_root: str = cpu_root
         scope = energy_scope or os.environ.get("POIROT_ENERGY_SCOPE", "package")
         self._energy_scope = "thread" if scope == "thread" else "package"
+        idle_env = os.environ.get("POIROT_IDLE_MIN_FRACTION")
+        if idle_env:
+            try:
+                value = float(idle_env)
+                if 0.0 <= value <= 1.0:
+                    idle_min_fraction = value
+            except ValueError:
+                pass
         self._package_ids: list[int] = []
         self._host_max_freq_khz = 0
         self._host_max_freq_khz = self._detect_host_max_freq()
@@ -795,16 +803,11 @@ class RaplMonitor:
                 if snapshot.socket_valid
                 else snapshot.energy_uj
             )
-            attribution_busy_us = (
-                snapshot.package_busy_us
-                if self._energy_scope == "package"
-                else snapshot.busy_us
-            )
             if snapshot.valid:
                 self._idle_window.update(
                     now_us,
                     attribution_energy_uj,
-                    attribution_busy_us,
+                    snapshot.busy_us,
                     RATE_WINDOW_US,
                     self._cpu_count,
                     snapshot.process_cpu_us,
@@ -812,7 +815,7 @@ class RaplMonitor:
                 self._rate_window.update(
                     now_us,
                     attribution_energy_uj,
-                    attribution_busy_us,
+                    snapshot.busy_us,
                     RATE_WINDOW_US,
                     self._idle_window.rate_uj_per_us,
                     MIN_ENERGY_DELTA_UJ,

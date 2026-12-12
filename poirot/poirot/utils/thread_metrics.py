@@ -83,6 +83,15 @@ class ThreadMetrics:
         # start/stop path, so repeated calls must not reopen sysfs.
         self._freq_cache: dict[int, tuple[float, float]] = {}
         self._cpuinfo_cache: tuple[float, dict[int, float]] | None = None
+        # Optional value caches for the slow /proc metrics. Disabled by
+        # default so per-call deltas stay per-call; enable with
+        # POIROT_METRIC_CACHE_US for high-rate workloads.
+        self._metric_cache_us = int(
+            os.environ.get("POIROT_METRIC_CACHE_US", "0") or 0
+        )
+        self._memory_cache_time = 0.0
+        self._memory_cache_kb = 0
+        self._memory_cache_hits = 0
 
     def __del__(self) -> None:
         """Close the cached process memory descriptor."""
@@ -184,6 +193,14 @@ class ThreadMetrics:
             return CpuContext()
         return CpuContext(cpu_id, self.read_cpu_freq_mhz(cpu_id))
 
+    def memory_cache_hits(self) -> int:
+        """Return the number of memory-value cache hits."""
+        return self._memory_cache_hits
+
+    def io_cache_hits(self) -> int:
+        """Return the number of I/O-value cache hits for this thread."""
+        return getattr(self._io_local, "hits", 0)
+
     def read_memory_kb(self) -> int:
         """
         Read process resident memory in KB.
@@ -191,6 +208,16 @@ class ThreadMetrics:
         Returns:
             Memory usage in KB.
         """
+        now = time.monotonic()
+        if (
+            self._metric_cache_us > 0
+            and self._memory_cache_kb > 0
+            and now - self._memory_cache_time < self._metric_cache_us / 1e6
+        ):
+            self._memory_cache_hits += 1
+            return self._memory_cache_kb
+
+        value = 0
         try:
             pid = os.getpid()
             if self._statm_fd < 0 or self._statm_pid != pid:
@@ -203,23 +230,28 @@ class ThreadMetrics:
             fields = data.split()
             if len(fields) >= 2:
                 page_kb = os.sysconf("SC_PAGE_SIZE") // 1024
-                return int(fields[1]) * page_kb
+                value = int(fields[1]) * page_kb
         except (OSError, ValueError):
             pass
 
-        # Fallback to the full status file.
-        try:
-            status_path = SysfsReader.get_thread_status_path("status")
-            with open(status_path, "r") as f:
-                for line in f:
-                    if line.startswith("VmRSS:"):
-                        parts = line.split()
-                        if len(parts) >= 2:
-                            return int(parts[1])
-        except (OSError, ValueError):
-            pass
+        if value == 0:
+            # Fallback to the full status file.
+            try:
+                status_path = SysfsReader.get_thread_status_path("status")
+                with open(status_path, "r") as f:
+                    for line in f:
+                        if line.startswith("VmRSS:"):
+                            parts = line.split()
+                            if len(parts) >= 2:
+                                value = int(parts[1])
+                                break
+            except (OSError, ValueError):
+                pass
 
-        return 0
+        if self._metric_cache_us > 0:
+            self._memory_cache_time = now
+            self._memory_cache_kb = value
+        return value
 
     def read_io_bytes(self) -> IoBytes:
         """
@@ -228,12 +260,23 @@ class ThreadMetrics:
         Returns:
             IoBytes structure with read and write byte counts.
         """
-        io_bytes = IoBytes()
+        now = time.monotonic()
+        state = self._io_local
+        if (
+            self._metric_cache_us > 0
+            and getattr(state, "value_time", 0.0) > 0.0
+            and now - state.value_time < self._metric_cache_us / 1e6
+        ):
+            state.hits = getattr(state, "hits", 0) + 1
+            return IoBytes(
+                getattr(state, "value_read", 0),
+                getattr(state, "value_write", 0),
+            )
 
+        io_bytes = IoBytes()
         try:
             pid = os.getpid()
             tid = threading.get_native_id()
-            state = self._io_local
             fd = getattr(state, "fd", -1)
             if (
                 fd < 0
@@ -254,22 +297,27 @@ class ThreadMetrics:
                     io_bytes.read_bytes = int(line.split(":", 1)[1].strip())
                 elif line.startswith("write_bytes:"):
                     io_bytes.write_bytes = int(line.split(":", 1)[1].strip())
-            return io_bytes
         except (OSError, ValueError):
-            pass
+            # Fallback to reopening the thread I/O file.
+            try:
+                io_path = SysfsReader.get_thread_status_path("io")
+                with open(io_path, "r") as f:
+                    for line in f:
+                        if line.startswith("read_bytes:"):
+                            io_bytes.read_bytes = int(
+                                line.split(":", 1)[1].strip()
+                            )
+                        elif line.startswith("write_bytes:"):
+                            io_bytes.write_bytes = int(
+                                line.split(":", 1)[1].strip()
+                            )
+            except (OSError, ValueError):
+                pass
 
-        # Fallback to reopening the file.
-        try:
-            io_path = SysfsReader.get_thread_status_path("io")
-            with open(io_path, "r") as f:
-                for line in f:
-                    if line.startswith("read_bytes:"):
-                        io_bytes.read_bytes = int(line.split(":", 1)[1].strip())
-                    elif line.startswith("write_bytes:"):
-                        io_bytes.write_bytes = int(line.split(":", 1)[1].strip())
-        except (OSError, ValueError):
-            pass
-
+        if self._metric_cache_us > 0:
+            state.value_time = now
+            state.value_read = io_bytes.read_bytes
+            state.value_write = io_bytes.write_bytes
         return io_bytes
 
     def read_context_switches(self) -> int:
