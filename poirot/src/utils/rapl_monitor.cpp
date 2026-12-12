@@ -37,8 +37,10 @@ namespace utils {
 namespace fs = std::filesystem;
 
 RaplMonitor::RaplMonitor(std::string rapl_root, std::string cpu_root,
-                         std::string energy_scope)
-    : rapl_root_(std::move(rapl_root)), cpu_root_(std::move(cpu_root)) {
+                         std::string energy_scope,
+                         std::string proc_stat_path)
+    : rapl_root_(std::move(rapl_root)), cpu_root_(std::move(cpu_root)),
+      proc_stat_path_(std::move(proc_stat_path)) {
   const char *scope_env = std::getenv("POIROT_ENERGY_SCOPE");
   const std::string scope =
       !energy_scope.empty() ? energy_scope
@@ -365,7 +367,9 @@ double DomainCounter::read(int descriptor) {
   return this->accumulated_uj;
 }
 
-int RaplMonitor::open_stat_file() const { return open("/proc/stat", O_RDONLY); }
+int RaplMonitor::open_stat_file() const {
+  return open(this->proc_stat_path_.c_str(), O_RDONLY);
+}
 
 std::tuple<int, int, bool> RaplMonitor::topology_for_cpu(int cpu_id) {
   const int64_t now_us =
@@ -562,10 +566,6 @@ EnergySnapshot RaplMonitor::read_snapshot() {
       single_package && socket_energy_uj >= 0.0
           ? socket_energy_uj
           : this->read_domain_uj_locked(this->selected_domain_);
-  const int64_t package_now_us =
-      std::chrono::duration_cast<std::chrono::microseconds>(
-          std::chrono::steady_clock::now().time_since_epoch())
-          .count();
   double package_uj =
       single_package && this->selected_domain_ == "package" &&
               socket_energy_uj >= 0.0
@@ -606,11 +606,11 @@ EnergySnapshot RaplMonitor::read_snapshot() {
                                        : snapshot.busy_us;
   if (snapshot.valid) {
     this->idle_window_.update(
-        now_us, attribution_energy_uj, snapshot.busy_us, RATE_WINDOW_US,
+        now_us, attribution_energy_uj, attribution_busy_us, RATE_WINDOW_US,
         this->cpu_count_, this->idle_window_.min_idle_fraction,
         snapshot.process_cpu_us);
-    this->rate_window_.update(now_us, attribution_energy_uj, snapshot.busy_us,
-                              RATE_WINDOW_US,
+    this->rate_window_.update(now_us, attribution_energy_uj,
+                              attribution_busy_us, RATE_WINDOW_US,
                               this->idle_window_.rate_uj_per_us,
                               MIN_ENERGY_DELTA_UJ);
   }

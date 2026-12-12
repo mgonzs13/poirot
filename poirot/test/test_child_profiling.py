@@ -20,8 +20,15 @@ import pytest
 from poirot.poirot import (
     Poirot,
     profile_function_with_children,
+    reconcile_nested_energy,
     rusage_cpu_delta_us,
 )
+
+
+def test_reconcile_nested_energy():
+    assert reconcile_nested_energy(100.0, 150.0) == pytest.approx(150.0)
+    assert reconcile_nested_energy(200.0, 150.0) == pytest.approx(200.0)
+    assert reconcile_nested_energy(0.0, 0.0) == pytest.approx(0.0)
 
 
 def test_adds_user_and_system_time():

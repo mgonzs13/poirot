@@ -13,6 +13,7 @@
 # limitations under the License.
 
 import os
+import time
 from pathlib import Path
 
 import pytest
@@ -351,6 +352,51 @@ def test_energy_scope_uses_package_busy(tmp_path):
     assert thread_monitor.calculate_call_energy_uj(
         start, end, 50000.0
     ) == pytest.approx(1000.0)
+
+
+def test_rate_window_uses_package_busy_time(tmp_path):
+    package = tmp_path / "intel-rapl:0"
+    core = package / "intel-rapl:0:0"
+    core.mkdir(parents=True)
+    _write(package / "name", "package-0\n")
+    _write(package / "energy_uj", "1000\n")
+    _write(package / "max_energy_range_uj", "1000000000\n")
+    _write(core / "name", "core\n")
+    _write(core / "energy_uj", "1000\n")
+    _write(core / "max_energy_range_uj", "1000000000\n")
+
+    stat_path = tmp_path / "stat"
+    cpu_count = os.cpu_count() or 1
+
+    def write_stat(package_jiffies: int, cpu_jiffies: int) -> None:
+        lines = [f"cpu {package_jiffies} 0 0 1000 0 0 0 0 0 0"]
+        for cpu in range(cpu_count):
+            lines.append(
+                f"cpu{cpu} {cpu_jiffies} 0 0 1000 0 0 0 0 0 0"
+            )
+        stat_path.write_text("\n".join(lines) + "\n")
+
+    write_stat(0, 0)
+    monitor = RaplMonitor(str(tmp_path), proc_stat_path=str(stat_path))
+    monitor.read_snapshot()
+
+    # Keep the process busy so the idle window does not learn a rate, and
+    # let the 250 ms rate window elapse.
+    spin_start = time.perf_counter()
+    while time.perf_counter() - spin_start < 0.26:
+        pass
+
+    _write(package / "energy_uj", "1500\n")
+    _write(core / "energy_uj", "1500\n")
+    # 100 package jiffies = 1,000,000 us; 10 CPU jiffies = 100,000 us.
+    write_stat(100, 10)
+    monitor.read_snapshot()
+
+    # 500 uJ / 1,000,000 us = 0.0005. The single-CPU denominator would
+    # produce 0.005.
+    assert monitor._rate_window.rate_uj_per_busy_us == pytest.approx(
+        0.0005, rel=1e-6
+    )
 
 
 def test_idle_window_ignores_callback_duty_cycle():

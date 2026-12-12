@@ -15,10 +15,13 @@
 #include <fcntl.h>
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <sstream>
 #include <string>
+#include <thread>
 #include <unistd.h>
 
 #include "poirot/utils/rapl_monitor.hpp"
@@ -271,6 +274,7 @@ class TestableRaplMonitor : public RaplMonitor {
 public:
   using RaplMonitor::RaplMonitor;
   poirot::utils::IdleWindow &test_idle_window() { return idle_window(); }
+  poirot::utils::RateWindow &test_rate_window() { return rate_window(); }
 };
 } // namespace
 
@@ -492,4 +496,63 @@ TEST(RaplMonitorTest, EnergyScopeUsesPackageBusy) {
   RaplMonitor thread_monitor("/tmp/poirot-no-rapl", "/tmp/no-cpus", "thread");
   EXPECT_DOUBLE_EQ(
       thread_monitor.calculate_call_energy_uj(start, end, 50000.0), 1000.0);
+}
+
+TEST(RaplMonitorTest, RateWindowUsesPackageBusyScope) {
+  namespace fs = std::filesystem;
+  const std::string suffix = std::to_string(getpid());
+  const fs::path root =
+      fs::temp_directory_path() / ("poirot-rate-scope-" + suffix);
+  const fs::path stat_path =
+      fs::temp_directory_path() / ("poirot-stat-" + suffix);
+  fs::remove_all(root);
+  fs::create_directories(root / "intel-rapl:0" / "intel-rapl:0:0");
+
+  auto write = [](const fs::path &path, const std::string &text) {
+    std::ofstream out(path);
+    out << text;
+  };
+  write(root / "intel-rapl:0" / "name", "package-0\n");
+  write(root / "intel-rapl:0" / "energy_uj", "1000\n");
+  write(root / "intel-rapl:0" / "max_energy_range_uj", "1000000000\n");
+  write(root / "intel-rapl:0" / "intel-rapl:0:0" / "name", "core\n");
+  write(root / "intel-rapl:0" / "intel-rapl:0:0" / "energy_uj", "1000\n");
+  write(root / "intel-rapl:0" / "intel-rapl:0:0" / "max_energy_range_uj",
+        "1000000000\n");
+
+  const long cpu_count = std::max(1L, sysconf(_SC_NPROCESSORS_ONLN));
+  auto write_stat = [&](long package_busy_jiffies, long cpu_busy_jiffies) {
+    std::ostringstream out;
+    out << "cpu " << package_busy_jiffies << " 0 0 1000 0 0 0 0 0 0\n";
+    for (long cpu = 0; cpu < cpu_count; ++cpu) {
+      out << "cpu" << cpu << " " << cpu_busy_jiffies
+          << " 0 0 1000 0 0 0 0 0 0\n";
+    }
+    write(stat_path, out.str());
+  };
+  write_stat(0, 0);
+
+  TestableRaplMonitor monitor(root.string(), "/sys/devices/system/cpu",
+                              "package", stat_path.string());
+  monitor.read_snapshot();
+
+  // Keep the process busy so the idle window does not learn a rate, and
+  // let the 250 ms rate window elapse.
+  const auto spin_start = std::chrono::steady_clock::now();
+  while (std::chrono::steady_clock::now() - spin_start <
+         std::chrono::milliseconds(260)) {
+  }
+
+  write(root / "intel-rapl:0" / "energy_uj", "1500\n");
+  write(root / "intel-rapl:0" / "intel-rapl:0:0" / "energy_uj", "1500\n");
+  // 100 package jiffies = 1,000,000 us; 10 CPU jiffies = 100,000 us.
+  write_stat(100, 10);
+  monitor.read_snapshot();
+
+  // 500 uJ / 1,000,000 us = 0.0005. The single-CPU denominator would
+  // produce 0.005.
+  EXPECT_NEAR(monitor.test_rate_window().rate_uj_per_busy_us, 0.0005, 1e-9);
+
+  fs::remove_all(root);
+  fs::remove(stat_path);
 }

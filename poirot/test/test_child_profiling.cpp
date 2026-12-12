@@ -234,3 +234,11 @@ TEST_F(ChildProfilingTest, ReportsExclusiveNestedEnergy) {
                                 inner->function.call.data.cpu_energy_uj),
               1e-6);
 }
+
+TEST(NestedEnergyTest, ReconcilesParentUpToChildSum) {
+  EXPECT_DOUBLE_EQ(poirot::Poirot::reconcile_nested_energy(100.0, 150.0),
+                   150.0);
+  EXPECT_DOUBLE_EQ(poirot::Poirot::reconcile_nested_energy(200.0, 150.0),
+                   200.0);
+  EXPECT_DOUBLE_EQ(poirot::Poirot::reconcile_nested_energy(0.0, 0.0), 0.0);
+}

@@ -157,6 +157,21 @@ public:
                                     const struct rusage &after);
 
   /**
+   * @brief Reconcile a nested call's inclusive energy with its children.
+   *
+   * A container cannot consume less energy than the calls nested inside it.
+   * When the fallback estimate for the container is below the sum of its
+   * direct children, the container is raised to the child sum so the
+   * exclusive energies remain additive.
+   *
+   * @param parent_energy_uj Inclusive energy attributed to the parent.
+   * @param child_energy_uj Sum of the direct children's inclusive energy.
+   * @return max(parent_energy_uj, child_energy_uj).
+   */
+  static double reconcile_nested_energy(double parent_energy_uj,
+                                        double child_energy_uj);
+
+  /**
    * @brief Print system information to the console.
    */
   static void print_system_info();

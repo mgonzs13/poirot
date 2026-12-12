@@ -48,7 +48,7 @@ The frequency read and the `/proc` descriptors are cached. `POIROT_METRIC_CACHE_
 | `QUALITY_DOMAIN_FALLBACK` |     8 | The `core` domain was unavailable and `package` was used.                                                              |
 | `QUALITY_MULTI_PROCESS`   |    16 | Reserved for cgroup-aware multi-process accounting.                                                                    |
 
-`cpu_energy_exclusive_uj` excludes direct child calls. For nested regions, aggregate the leaves or use the exclusive value, not the parent total.
+`cpu_energy_exclusive_uj` excludes direct child calls. For nested regions, aggregate the leaves or use the exclusive value, not the parent total. When the parent's window estimate is below the sum of its direct children, the parent is raised to that sum before the exclusive value is computed, so leaf energies remain additive instead of silently dropping child work.
 
 The high byte (`energy_quality_flags_high`) carries the remaining caveats:
 
@@ -64,7 +64,9 @@ The high byte (`energy_quality_flags_high`) carries the remaining caveats:
 
 `busy_us` is the busy time of the CPU the thread ran on, and `package_busy_us` is the aggregate busy time across all CPUs. The default `POIROT_ENERGY_SCOPE=package` divides by `package_busy_us`, so shares across processes and threads on different cores sum to at most one. `POIROT_ENERGY_SCOPE=thread` keeps the per-CPU denominator for isolated single-core runs. The package-wide denominator is the correct default for multi-core and multi-process workloads; the per-thread mode over-allocates when several cores are active.
 
-Because the denominator is per-CPU, the first-order P-core/E-core power difference is already carried by the rate measured on that CPU. POIROT therefore reports `QUALITY_HYBRID_CORE` and `QUALITY_SMT` as diagnostics rather than applying a separate calibrated weight. A calibrated P/E/SMT weight model remains future work.
+Coverage against the raw core-domain delta therefore falls below one when other processes keep cores busy: the call receives its share of the measured delta, not the whole delta. This is the intended behavior of the fair-share denominator, not a loss of attribution. To validate per-call accuracy, compare against an incremental reference measured under the same background or on an otherwise idle host.
+
+Because the rate is measured from the package counter and the active busy time, the first-order P-core/E-core power difference enters the estimate without a per-core calibration. In `thread` scope the denominator is the CPU the call ran on, so that CPU's power is carried directly by its rate. In the default `package` scope the rate is shared across the package and the hybrid effect is averaged over the active cores. POIROT therefore reports `QUALITY_HYBRID_CORE` and `QUALITY_SMT` as diagnostics rather than applying a separate calibrated weight. A calibrated P/E/SMT weight model remains future work.
 
 On multi-socket hosts, per-socket attribution is the primary path. When the start and end sockets differ or the CPU-to-package mapping is unavailable, POIROT falls back to the summed total and sets `QUALITY_SOCKET_FALLBACK`; that fallback uses global busy time and is explicitly a coarser result.
 

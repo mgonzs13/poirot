@@ -208,7 +208,8 @@ public:
    */
   explicit RaplMonitor(std::string rapl_root = RAPL_PATH,
                        std::string cpu_root = "/sys/devices/system/cpu",
-                       std::string energy_scope = "");
+                       std::string energy_scope = "",
+                       std::string proc_stat_path = "/proc/stat");
 
   /**
    * @brief Return the preferred RAPL domain present in the map.
@@ -393,7 +394,12 @@ protected:
   std::map<std::string, std::vector<std::string>> discover_domains();
 
   /**
-   * @brief Open /proc/stat, returning -1 on failure.
+   * @brief Access the fallback rate window (used by tests and subclasses).
+   */
+  RateWindow &rate_window() { return rate_window_; }
+
+  /**
+   * @brief Open the configured proc-stat file, returning -1 on failure.
    */
   int open_stat_file() const;
 
@@ -452,6 +458,8 @@ private:
   std::string cpu_root_;
   /// @brief Attribution scope: package (default) or thread.
   std::string energy_scope_;
+  /// @brief Path to the proc-stat file (injectable for tests).
+  std::string proc_stat_path_;
   /// @brief Package ids in discovery order.
   std::vector<int> package_ids_;
   /// @brief Highest cpuinfo_max_freq across CPUs (kHz).

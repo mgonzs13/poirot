@@ -453,9 +453,11 @@ void Poirot::stop_profiling() {
 
   // CPU energy was attributed after the context pop, using the combined
   // thread + child CPU basis when include_children is enabled.
-  double thread_cpu_energy_uj = cpu_energy_uj;
+  const double child_cpu_energy_uj = ctx.direct_child_cpu_energy_uj;
+  double thread_cpu_energy_uj =
+      Poirot::reconcile_nested_energy(cpu_energy_uj, child_cpu_energy_uj);
   double cpu_energy_exclusive_uj =
-      std::max(0.0, thread_cpu_energy_uj - ctx.direct_child_cpu_energy_uj);
+      thread_cpu_energy_uj - child_cpu_energy_uj;
 
   if (has_parent) {
     std::lock_guard<std::mutex> lock(this->contexts_mutex_);
@@ -602,6 +604,11 @@ double Poirot::rusage_cpu_delta_us(const struct rusage &before,
   double delta = (to_us(after.ru_utime) - to_us(before.ru_utime)) +
                  (to_us(after.ru_stime) - to_us(before.ru_stime));
   return std::max(0.0, delta);
+}
+
+double Poirot::reconcile_nested_energy(double parent_energy_uj,
+                                       double child_energy_uj) {
+  return std::max(parent_energy_uj, child_energy_uj);
 }
 
 void Poirot::set_verbose(bool verbose) {

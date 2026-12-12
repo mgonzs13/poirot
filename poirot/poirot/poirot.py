@@ -65,6 +65,22 @@ def rusage_cpu_delta_us(before: Any, after: Any) -> float:
     return max(0.0, delta_s * 1_000_000.0)
 
 
+def reconcile_nested_energy(parent_energy_uj: float, child_energy_uj: float) -> float:
+    """
+    Reconcile a nested call's inclusive energy with its direct children.
+
+    A container cannot consume less energy than the calls nested inside it.
+
+    Args:
+        parent_energy_uj: Inclusive energy attributed to the parent.
+        child_energy_uj: Sum of the direct children's inclusive energy.
+
+    Returns:
+        The parent energy, raised to the child sum when needed.
+    """
+    return max(parent_energy_uj, child_energy_uj)
+
+
 @dataclass
 class ThreadProfilingContext:
     """Context structure to hold per-thread profiling data."""
@@ -483,10 +499,11 @@ class Poirot:
 
         # CPU energy was attributed after the context pop, using the combined
         # thread + child CPU basis when include_children is enabled.
-        thread_cpu_energy_uj = cpu_energy_uj
-        cpu_energy_exclusive_uj = max(
-            0.0, thread_cpu_energy_uj - ctx.direct_child_cpu_energy_uj
+        child_cpu_energy_uj = ctx.direct_child_cpu_energy_uj
+        thread_cpu_energy_uj = reconcile_nested_energy(
+            cpu_energy_uj, child_cpu_energy_uj
         )
+        cpu_energy_exclusive_uj = thread_cpu_energy_uj - child_cpu_energy_uj
 
         if has_parent:
             with self._contexts_lock:

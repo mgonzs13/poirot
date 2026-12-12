@@ -221,6 +221,7 @@ class RaplMonitor:
         idle_min_fraction: float = IDLE_MIN_FRACTION,
         cpu_root: str = "/sys/devices/system/cpu",
         energy_scope: str = "",
+        proc_stat_path: str = "/proc/stat",
     ) -> None:
         """
         Constructor.
@@ -230,12 +231,14 @@ class RaplMonitor:
             idle_min_fraction: Busy fraction below which a window is idle.
             cpu_root: Root of the CPU topology tree.
             energy_scope: "package" (default) or "thread".
+            proc_stat_path: Path to the proc-stat file (injectable for tests).
         """
         # Mutex for thread-safe RAPL readings
         self._rapl_mutex = threading.Lock()
         # Root of the powercap hierarchy (injectable for tests).
         self._rapl_root: str = rapl_root
         self._cpu_root: str = cpu_root
+        self._proc_stat_path: str = proc_stat_path
         scope = energy_scope or os.environ.get("POIROT_ENERGY_SCOPE", "package")
         self._energy_scope = "thread" if scope == "thread" else "package"
         idle_env = os.environ.get("POIROT_IDLE_MIN_FRACTION")
@@ -285,11 +288,10 @@ class RaplMonitor:
         except (OSError, AttributeError):
             pass
 
-    @staticmethod
-    def _open_stat_file() -> int:
-        """Open /proc/stat, returning -1 on failure."""
+    def _open_stat_file(self) -> int:
+        """Open the configured proc-stat file, returning -1 on failure."""
         try:
-            return os.open("/proc/stat", os.O_RDONLY)
+            return os.open(self._proc_stat_path, os.O_RDONLY)
         except OSError:
             return -1
 
@@ -803,11 +805,16 @@ class RaplMonitor:
                 if snapshot.socket_valid
                 else snapshot.energy_uj
             )
+            attribution_busy_us = (
+                snapshot.package_busy_us
+                if self._energy_scope == "package"
+                else snapshot.busy_us
+            )
             if snapshot.valid:
                 self._idle_window.update(
                     now_us,
                     attribution_energy_uj,
-                    snapshot.busy_us,
+                    attribution_busy_us,
                     RATE_WINDOW_US,
                     self._cpu_count,
                     snapshot.process_cpu_us,
@@ -815,7 +822,7 @@ class RaplMonitor:
                 self._rate_window.update(
                     now_us,
                     attribution_energy_uj,
-                    snapshot.busy_us,
+                    attribution_busy_us,
                     RATE_WINDOW_US,
                     self._idle_window.rate_uj_per_us,
                     MIN_ENERGY_DELTA_UJ,
