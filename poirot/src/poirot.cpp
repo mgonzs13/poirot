@@ -33,11 +33,24 @@
 #include "poirot_msgs/msg/function_call.hpp"
 #include "poirot_msgs/msg/function_stats.hpp"
 #include "poirot_msgs/msg/profiling_data.hpp"
+#include "rclcpp/context.hpp"
 
 #include "poirot/poirot.hpp"
 #include "poirot/utils/system_info_reader.hpp"
 
 using namespace poirot;
+
+namespace {
+std::mutex &registered_shutdown_context_mutex() {
+  static std::mutex mutex;
+  return mutex;
+}
+
+std::weak_ptr<rclcpp::Context> &registered_shutdown_context() {
+  static std::weak_ptr<rclcpp::Context> context;
+  return context;
+}
+} // namespace
 
 Poirot::Poirot()
     : co2_manager_(
@@ -63,6 +76,21 @@ Poirot::Poirot()
   // Create POIROT node with unique name
   this->poirot_node_ = rclcpp::Node::make_shared(
       "poirot_" + utils::StringUtils::generate_uuid() + "_node", node_options);
+
+  // Destroy the singleton's node and publisher during ROS shutdown, before
+  // the context is finalized. Leaking the singleton until process exit leaves
+  // an entry in rclcpp's static node bookkeeping, whose teardown crashes after
+  // the context is finalized (e.g. Iron's type description service cleanup).
+  auto context = this->poirot_node_->get_node_base_interface()->get_context();
+  auto &registered_context = registered_shutdown_context();
+  {
+    std::lock_guard<std::mutex> lock(registered_shutdown_context_mutex());
+    auto previous_context = registered_context.lock();
+    if (!previous_context || previous_context != context) {
+      context->on_shutdown([]() { Poirot::reset_instance(); });
+      registered_context = context;
+    }
+  }
 
   // Create profiling data publisher with optional QoS overrides.
   const char *qos_depth_env = std::getenv("POIROT_QOS_DEPTH");

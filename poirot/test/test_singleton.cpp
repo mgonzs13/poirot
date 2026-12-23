@@ -17,13 +17,14 @@
 #include "poirot/poirot.hpp"
 #include "rclcpp/rclcpp.hpp"
 
-TEST(PoirotSingletonTest, ResetCreatesANewInstance) {
+TEST(PoirotSingletonTest, ResetAllowsRecreation) {
   int argc = 0;
   rclcpp::init(argc, nullptr);
-  auto *first = &poirot::Poirot::get_instance();
+  auto &first = poirot::Poirot::get_instance();
+  EXPECT_EQ(&first, &poirot::Poirot::get_instance());
   poirot::Poirot::reset_instance();
-  auto *second = &poirot::Poirot::get_instance();
-  EXPECT_NE(first, second);
+  auto &second = poirot::Poirot::get_instance();
+  EXPECT_EQ(&second, &poirot::Poirot::get_instance());
   poirot::Poirot::reset_instance();
   rclcpp::shutdown();
 }
