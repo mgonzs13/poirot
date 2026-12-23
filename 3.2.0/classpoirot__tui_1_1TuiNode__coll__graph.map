@@ -1,0 +1,48 @@
+<map id="poirot_tui::TuiNode" name="poirot_tui::TuiNode">
+<area shape="rect" id="Node000001" title="TUI Node for displaying profiling data." alt="" coords="1751,341,1880,367"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="1485,226,1578,252"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="1594,245,1660,260,1728,285,1770,311,1802,338,1799,343,1767,316,1725,290,1658,265,1593,250"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="1457,276,1606,317"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="1621,311,1727,333,1752,338,1751,343,1726,338,1620,316"/>
+<area shape="rect" id="Node000004" href="$classpoirot__tui_1_1DataManager.html" title="Manages profiling data for the TUI." alt="" coords="1229,192,1386,217"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="1356,221,1481,273,1479,278,1354,226"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="928,220,1008,245"/>
+<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="1024,232,1109,233,1205,226,1259,215,1260,221,1205,231,1109,238,1024,238"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="883,155,1053,195"/>
+<area shape="poly" id="edge5_Node000004_Node000006" title=" " alt="" coords="1068,181,1229,195,1228,200,1068,186"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="275,210,352,236"/>
+<area shape="poly" id="edge25_Node000001_Node000007" title=" " alt="" coords="341,244,369,266,400,286,454,315,498,335,543,347,603,351,1533,351,1750,351,1750,356,1533,356,603,356,543,352,496,340,452,320,398,291,366,270,338,248"/>
+<area shape="poly" id="edge6_Node000006_Node000007" title=" " alt="" coords="367,221,514,218,693,209,882,186,883,191,694,214,514,223,367,226"/>
+<area shape="rect" id="Node000009" href="$structpoirot__tui_1_1FunctionRow.html" title="Represents a row of function profiling data." alt="" coords="526,150,683,176"/>
+<area shape="poly" id="edge9_Node000009_Node000007" title=" " alt="" coords="367,209,398,202,535,174,536,179,400,207,368,214"/>
+<area shape="rect" id="Node000010" title=" " alt="" coords="531,22,678,78"/>
+<area shape="poly" id="edge11_Node000010_Node000007" title=" " alt="" coords="340,198,398,156,472,112,542,76,544,81,474,117,400,160,344,202"/>
+<area shape="rect" id="Node000013" title=" " alt="" coords="717,278,859,304"/>
+<area shape="poly" id="edge15_Node000013_Node000007" title=" " alt="" coords="350,242,400,262,484,279,569,289,649,292,717,292,717,297,649,297,569,294,483,285,398,267,348,246"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="12,203,136,243"/>
+<area shape="poly" id="edge7_Node000007_Node000008" title=" " alt="" coords="152,220,274,220,274,226,152,226"/>
+<area shape="poly" id="edge8_Node000006_Node000009" title=" " alt="" coords="699,164,882,170,882,175,698,169"/>
+<area shape="rect" id="Node000014" title=" " alt="" coords="900,89,1036,130"/>
+<area shape="poly" id="edge17_Node000014_Node000009" title=" " alt="" coords="687,144,717,139,899,115,900,120,718,144,688,150"/>
+<area shape="poly" id="edge10_Node000004_Node000010" title=" " alt="" coords="694,34,802,26,934,28,1003,35,1073,48,1142,68,1206,95,1237,116,1264,142,1300,190,1296,193,1260,146,1234,121,1204,100,1140,73,1072,54,1003,41,933,33,802,31,694,40"/>
+<area shape="rect" id="Node000011" title=" " alt="" coords="252,29,375,70"/>
+<area shape="poly" id="edge12_Node000010_Node000011" title=" " alt="" coords="390,47,531,47,531,52,390,52"/>
+<area shape="rect" id="Node000012" href="$structpoirot__tui_1_1DataPoint.html" title="Represents a single data point in function history." alt="" coords="5,37,143,63"/>
+<area shape="poly" id="edge13_Node000011_Node000012" title=" " alt="" coords="158,47,251,47,251,52,158,52"/>
+<area shape="poly" id="edge14_Node000004_Node000013" title=" " alt="" coords="874,290,961,287,1053,278,1129,262,1204,238,1270,215,1272,220,1206,243,1131,267,1053,283,961,293,874,295"/>
+<area shape="poly" id="edge16_Node000004_Node000014" title=" " alt="" coords="1051,118,1127,133,1206,154,1248,171,1284,189,1281,194,1245,176,1204,159,1126,138,1050,124"/>
+<area shape="rect" id="Node000015" title=" " alt="" coords="1457,391,1606,431"/>
+<area shape="poly" id="edge18_Node000001_Node000015" title=" " alt="" coords="1621,408,1673,403,1726,393,1761,380,1791,365,1793,370,1763,385,1727,398,1674,408,1621,413"/>
+<area shape="rect" id="Node000016" href="$classpoirot__tui_1_1TuiRenderer.html" title="Class responsible for rendering the TUI using ncurses." alt="" coords="1232,398,1383,424"/>
+<area shape="poly" id="edge19_Node000015_Node000016" title=" " alt="" coords="1399,408,1457,408,1457,414,1399,414"/>
+<area shape="rect" id="Node000017" title=" " alt="" coords="904,391,1032,431"/>
+<area shape="poly" id="edge20_Node000016_Node000017" title=" " alt="" coords="1048,408,1232,408,1232,414,1048,414"/>
+<area shape="rect" id="Node000018" title=" " alt="" coords="543,398,666,424"/>
+<area shape="poly" id="edge21_Node000017_Node000018" title=" " alt="" coords="682,408,903,408,903,414,682,414"/>
+<area shape="rect" id="Node000019" title=" " alt="" coords="896,456,1040,497"/>
+<area shape="poly" id="edge22_Node000016_Node000019" title=" " alt="" coords="1054,463,1204,437,1262,422,1263,427,1206,442,1055,468"/>
+<area shape="rect" id="Node000020" title=" " alt="" coords="516,464,693,489"/>
+<area shape="poly" id="edge23_Node000019_Node000020" title=" " alt="" coords="709,474,896,474,896,479,709,479"/>
+<area shape="rect" id="Node000021" title=" " alt="" coords="1466,456,1597,481"/>
+<area shape="poly" id="edge24_Node000001_Node000021" title=" " alt="" coords="1612,464,1669,455,1726,436,1750,421,1771,402,1802,365,1806,369,1775,405,1753,425,1728,441,1671,460,1613,470"/>
+</map>

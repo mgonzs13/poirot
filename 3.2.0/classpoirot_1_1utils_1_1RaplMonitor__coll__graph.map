@@ -1,0 +1,36 @@
+<map id="poirot::utils::RaplMonitor" name="poirot::utils::RaplMonitor">
+<area shape="rect" id="Node000001" title=" " alt="" coords="1314,312,1472,338"/>
+<area shape="rect" id="Node000002" href="$structpoirot_1_1utils_1_1RateWindow.html" title="Lazy windowed estimator of energy per system busy microsecond." alt="" coords="956,15,1119,40"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="1134,20,1174,23,1215,31,1255,46,1291,68,1319,96,1341,128,1358,162,1371,198,1387,265,1393,311,1388,312,1382,266,1366,200,1353,165,1336,130,1315,99,1288,72,1253,51,1214,36,1173,28,1133,25"/>
+<area shape="rect" id="Node000003" href="$structpoirot_1_1utils_1_1IdleWindow.html" title="Lazy estimator of package energy per wall microsecond while idle." alt="" coords="959,65,1116,91"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="1131,83,1172,92,1214,104,1255,122,1291,147,1329,187,1358,234,1378,278,1390,311,1385,313,1373,280,1353,237,1325,191,1288,151,1252,127,1212,109,1171,97,1130,88"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="969,116,1106,171"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="1121,157,1206,182,1250,199,1291,221,1320,242,1346,267,1384,310,1380,313,1342,270,1317,246,1288,226,1247,204,1204,187,1120,162"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="960,196,1115,251"/>
+<area shape="poly" id="edge4_Node000001_Node000005" title=" " alt="" coords="1130,237,1209,254,1291,277,1366,309,1364,314,1289,282,1208,259,1129,242"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="977,275,1098,316"/>
+<area shape="poly" id="edge5_Node000001_Node000006" title=" " alt="" coords="1114,299,1313,316,1313,321,1113,304"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="997,340,1078,366"/>
+<area shape="poly" id="edge6_Node000001_Node000007" title=" " alt="" coords="1093,352,1185,352,1289,345,1341,336,1342,341,1290,350,1185,358,1093,358"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="295,501,372,527"/>
+<area shape="poly" id="edge7_Node000001_Node000008" title=" " alt="" coords="387,505,436,501,546,495,641,494,801,496,877,495,959,490,1051,477,1159,456,1226,439,1254,429,1288,411,1340,373,1378,336,1381,340,1343,377,1291,415,1257,433,1228,444,1160,461,1052,482,959,495,877,501,801,502,640,500,547,501,436,506,388,511"/>
+<area shape="rect" id="Node000011" title=" " alt="" coords="951,522,1124,563"/>
+<area shape="poly" id="edge11_Node000011_Node000008" title=" " alt="" coords="388,515,521,523,951,537,950,543,521,528,387,520"/>
+<area shape="rect" id="Node000012" title=" " alt="" coords="558,592,717,618"/>
+<area shape="poly" id="edge13_Node000012_Node000008" title=" " alt="" coords="361,535,396,561,437,583,498,598,558,604,557,609,497,603,435,588,393,566,358,539"/>
+<area shape="rect" id="Node000013" title=" " alt="" coords="915,390,1160,446"/>
+<area shape="poly" id="edge15_Node000013_Node000008" title=" " alt="" coords="371,491,435,462,529,429,603,406,679,390,778,376,835,371,892,376,948,387,947,392,891,381,835,376,779,381,680,395,605,411,531,434,437,467,373,496"/>
+<area shape="rect" id="Node000009" title=" " alt="" coords="33,494,156,535"/>
+<area shape="poly" id="edge8_Node000008_Node000009" title=" " alt="" coords="172,512,294,512,294,517,172,517"/>
+<area shape="rect" id="Node000010" title=" " alt="" coords="979,587,1096,612"/>
+<area shape="poly" id="edge9_Node000001_Node000010" title=" " alt="" coords="1112,612,1155,616,1201,614,1247,604,1288,583,1316,557,1338,526,1356,491,1369,454,1383,386,1388,338,1394,338,1389,387,1374,456,1361,493,1343,528,1320,561,1291,587,1249,609,1202,619,1155,621,1111,618"/>
+<area shape="poly" id="edge10_Node000001_Node000011" title=" " alt="" coords="1139,555,1177,555,1216,550,1254,540,1288,523,1311,504,1331,481,1360,428,1378,376,1387,337,1392,339,1383,377,1365,430,1335,484,1315,508,1291,527,1256,545,1217,556,1178,560,1139,560"/>
+<area shape="poly" id="edge12_Node000011_Node000012" title=" " alt="" coords="732,603,810,597,891,583,914,572,950,560,951,565,916,577,892,588,811,602,733,608"/>
+<area shape="poly" id="edge14_Node000001_Node000013" title=" " alt="" coords="1174,407,1232,397,1289,381,1335,360,1372,336,1375,341,1337,365,1291,386,1233,402,1175,412"/>
+<area shape="rect" id="Node000014" title=" " alt="" coords="521,271,754,312"/>
+<area shape="poly" id="edge16_Node000013_Node000014" title=" " alt="" coords="770,294,833,310,864,322,893,339,902,348,906,358,910,367,917,376,935,388,932,392,914,380,905,370,901,360,898,351,890,343,862,327,832,315,769,300"/>
+<area shape="rect" id="Node000015" title=" " alt="" coords="255,271,412,312"/>
+<area shape="poly" id="edge17_Node000014_Node000015" title=" " alt="" coords="427,289,521,289,521,294,427,294"/>
+<area shape="rect" id="Node000016" href="$structpoirot_1_1utils_1_1DomainCounter.html" title="Wrap&#45;aware accumulator for one RAPL powercap domain." alt="" coords="5,279,184,304"/>
+<area shape="poly" id="edge18_Node000015_Node000016" title=" " alt="" coords="199,289,254,289,254,294,199,294"/>
+</map>

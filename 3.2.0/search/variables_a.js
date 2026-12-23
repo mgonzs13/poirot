@@ -1,0 +1,25 @@
+var searchData=
+[
+  ['max_5ffile_5fbytes_5f_0',['max_file_bytes_',['../classpoirot__recorder_1_1PoirotRecorderNode.html#a7faf69dad958fc4a740cced5e66dc129',1,'poirot_recorder::PoirotRecorderNode']]],
+  ['max_5ffunctions_1',['MAX_FUNCTIONS',['../classpoirot__tui_1_1DataManager.html#a6a5ca7826ad12cca2a8d19218d20fccf',1,'poirot_tui::DataManager']]],
+  ['max_5fhistory_5fsize_2',['MAX_HISTORY_SIZE',['../classpoirot__tui_1_1DataManager.html#af1397a70e6dbf0c2ab310694f2579ae0',1,'poirot_tui::DataManager']]],
+  ['max_5frotated_5ffiles_5f_3',['max_rotated_files_',['../classpoirot__recorder_1_1PoirotRecorderNode.html#abec16702fec53c65f05a896c4bed4fad',1,'poirot_recorder::PoirotRecorderNode']]],
+  ['max_5frows_5f_4',['max_rows_',['../classpoirot__tui_1_1TuiRenderer.html#a05ab80df435c8d987df243752768598a',1,'poirot_tui::TuiRenderer']]],
+  ['max_5fuj_5',['max_uj',['../structpoirot_1_1utils_1_1DomainCounter.html#aee41f1d4a5cce477bc7669ac78d3fe06',1,'poirot::utils::DomainCounter']]],
+  ['mem_5fkb_6',['mem_kb',['../structpoirot_1_1utils_1_1ThreadStatus.html#a6bf7b547adf2071573dee56f25238502',1,'poirot::utils::ThreadStatus::mem_kb'],['../structpoirot__tui_1_1DataPoint.html#a99372f3325f5f266394bb9b67f00adb6',1,'poirot_tui::DataPoint::mem_kb'],['../structpoirot__tui_1_1FunctionRow.html#adb6865d6631b1d5eb9f358c9f8dec1c5',1,'poirot_tui::FunctionRow::mem_kb']]],
+  ['mem_5ftotal_5fkb_7',['mem_total_kb',['../structpoirot_1_1utils_1_1GpuInfo.html#a24478fe69debbba2cacebb4bae787cad',1,'poirot::utils::GpuInfo']]],
+  ['mem_5fused_5fkb_8',['mem_used_kb',['../structpoirot_1_1utils_1_1GpuMetrics.html#a725d168e384be83b39421c7845794ba0',1,'poirot::utils::GpuMetrics::mem_used_kb'],['../structpoirot_1_1utils_1_1ProcessGpuMetrics.html#acde1ecb4f12edb8af04236af4f8f1e3f',1,'poirot::utils::ProcessGpuMetrics::mem_used_kb']]],
+  ['mem_5futil_9',['mem_util',['../structpoirot_1_1utils_1_1NvmlProcessUtilizationSample.html#a482eddcfeba4f640f14e2ff720a94996',1,'poirot::utils::NvmlProcessUtilizationSample::mem_util'],['../structNvmlProcessUtilizationSample.html#a482eddcfeba4f640f14e2ff720a94996',1,'NvmlProcessUtilizationSample::mem_util']]],
+  ['memory_10',['memory',['../structpoirot_1_1utils_1_1NvmlUtilization.html#aa9a4091aecee0dbb9caf444a60650840',1,'poirot::utils::NvmlUtilization']]],
+  ['memory_5fcache_5fhits_5f_11',['memory_cache_hits_',['../classpoirot_1_1utils_1_1ThreadMetrics.html#a8a7a41ff663e06ef4736b06e299f2591',1,'poirot::utils::ThreadMetrics']]],
+  ['memory_5fcache_5fkb_5f_12',['memory_cache_kb_',['../classpoirot_1_1utils_1_1ThreadMetrics.html#a0a19561d1cbe1883bd8a96444194d612',1,'poirot::utils::ThreadMetrics']]],
+  ['memory_5fcache_5ftime_5f_13',['memory_cache_time_',['../classpoirot_1_1utils_1_1ThreadMetrics.html#a3beb3665c7f5a31d9cdec259b2ff20da',1,'poirot::utils::ThreadMetrics']]],
+  ['metric_5fcache_5fus_5f_14',['metric_cache_us_',['../classpoirot_1_1utils_1_1ThreadMetrics.html#ab8b9f08b2889db13bdddf178327edea5',1,'poirot::utils::ThreadMetrics']]],
+  ['metric_5fmutex_5f_15',['metric_mutex_',['../classpoirot_1_1utils_1_1ThreadMetrics.html#a6d1916eaab89bab8b7d5f78b5494e78d',1,'poirot::utils::ThreadMetrics']]],
+  ['metrics_16',['metrics',['../structpoirot_1_1Poirot_1_1GpuSample.html#a6183e67c68b685cd7f2fe99f877836b7',1,'poirot::Poirot::GpuSample']]],
+  ['min_5fidle_5ffraction_17',['min_idle_fraction',['../structpoirot_1_1utils_1_1IdleWindow.html#aefa5946189af6a674772dd270faceb57',1,'poirot::utils::IdleWindow']]],
+  ['min_5finterval_5fus_18',['MIN_INTERVAL_US',['../classpoirot_1_1utils_1_1RaplMonitor.html#a6ae39b03f62eff271897fd1a78aa72ca',1,'poirot::utils::RaplMonitor::MIN_INTERVAL_US'],['../classRaplMonitor.html#a6ae39b03f62eff271897fd1a78aa72ca',1,'RaplMonitor::MIN_INTERVAL_US']]],
+  ['model_19',['model',['../structpoirot_1_1utils_1_1GpuInfo.html#abcf423b317025715de12ae954d389ac0',1,'poirot::utils::GpuInfo::model'],['../structpoirot_1_1utils_1_1CpuInfo.html#a4d2c0b60ed9a91f5eabfcf99b2716da5',1,'poirot::utils::CpuInfo::model']]],
+  ['mouse_5fenabled_5f_20',['mouse_enabled_',['../classpoirot__tui_1_1TuiRenderer.html#a5e76bbe4cd39fa2f71700be1c9c71f63',1,'poirot_tui::TuiRenderer']]],
+  ['mutex_5f_21',['mutex_',['../classpoirot__tui_1_1DataManager.html#acc0dad2a0394cc3b5674f602e0baea18',1,'poirot_tui::DataManager']]]
+];
