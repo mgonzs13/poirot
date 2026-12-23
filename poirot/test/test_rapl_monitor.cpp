@@ -159,9 +159,8 @@ TEST(RaplMonitorTest, FallsBackToPackageDomain) {
 }
 
 TEST(RaplMonitorTest, MissingRaplIsInvalid) {
-  const auto missing =
-      std::filesystem::temp_directory_path() /
-      ("poirot-no-rapl-" + std::to_string(getpid()));
+  const auto missing = std::filesystem::temp_directory_path() /
+                       ("poirot-no-rapl-" + std::to_string(getpid()));
   std::filesystem::remove_all(missing);
   RaplMonitor monitor(missing.string());
   auto snapshot = monitor.read_snapshot();
@@ -193,12 +192,10 @@ TEST(RaplMonitorTest, DynamicEnergyNeverNegative) {
                    500.0);
 }
 
-
 TEST(RaplMonitorTest, ReadEnergyUsesPackageDomain) {
   namespace fs = std::filesystem;
-  const fs::path root =
-      fs::temp_directory_path() /
-      ("poirot-rapl-test-" + std::to_string(getpid()));
+  const fs::path root = fs::temp_directory_path() /
+                        ("poirot-rapl-test-" + std::to_string(getpid()));
   fs::create_directories(root / "intel-rapl:0");
   fs::create_directories(root / "intel-rapl:0:1");
 
@@ -237,27 +234,34 @@ TEST(RaplMonitorTest, PackageEnergyDeltaUsesPackageFields) {
 
 TEST(DomainCounterTest, WrapsAround) {
   namespace fs = std::filesystem;
-  const fs::path path =
-      fs::temp_directory_path() /
-      ("poirot-counter-test-" + std::to_string(getpid()));
-  { std::ofstream out(path); out << "900\n"; }
+  const fs::path path = fs::temp_directory_path() /
+                        ("poirot-counter-test-" + std::to_string(getpid()));
+  {
+    std::ofstream out(path);
+    out << "900\n";
+  }
   const int fd = open(path.c_str(), O_RDONLY);
   ASSERT_GE(fd, 0);
   poirot::utils::DomainCounter counter;
   counter.fd = fd;
   counter.max_uj = 1000.0;
   EXPECT_DOUBLE_EQ(counter.read(fd), 0.0);
-  { std::ofstream out(path, std::ios::trunc); out << "100\n"; }
+  {
+    std::ofstream out(path, std::ios::trunc);
+    out << "100\n";
+  }
   EXPECT_DOUBLE_EQ(counter.read(fd), 200.0);
   fs::remove(path);
 }
 
 TEST(RaplMonitorTest, RegularFileRootIsInvalid) {
   namespace fs = std::filesystem;
-  const fs::path path =
-      fs::temp_directory_path() /
-      ("poirot-rapl-file-" + std::to_string(getpid()));
-  { std::ofstream out(path); out << "not a directory\n"; }
+  const fs::path path = fs::temp_directory_path() /
+                        ("poirot-rapl-file-" + std::to_string(getpid()));
+  {
+    std::ofstream out(path);
+    out << "not a directory\n";
+  }
   RaplMonitor monitor(path.string());
   EXPECT_FALSE(monitor.read_snapshot().valid);
   fs::remove(path);
@@ -309,16 +313,16 @@ TEST(RaplMonitorTest, SnapshotDomainRequiresValidSnapshot) {
 
 TEST(RaplMonitorTest, SumsMultiplePackages) {
   namespace fs = std::filesystem;
-  const fs::path root =
-      fs::temp_directory_path() /
-      ("poirot-multi-socket-" + std::to_string(getpid()));
+  const fs::path root = fs::temp_directory_path() /
+                        ("poirot-multi-socket-" + std::to_string(getpid()));
   fs::remove_all(root);
   auto write = [](const fs::path &path, const std::string &text) {
     std::ofstream out(path);
     out << text;
   };
   for (int package = 0; package < 2; ++package) {
-    const fs::path package_dir = root / ("intel-rapl:" + std::to_string(package));
+    const fs::path package_dir =
+        root / ("intel-rapl:" + std::to_string(package));
     fs::create_directories(package_dir);
     write(package_dir / "name", "package-" + std::to_string(package) + "\n");
     write(package_dir / "energy_uj", "1000\n");
@@ -348,7 +352,6 @@ TEST(RaplMonitorTest, SumsMultiplePackages) {
   fs::remove_all(root);
 }
 
-
 TEST(IdleWindowTest, LearnsWithHighSystemBusyLowProcessCpu) {
   poirot::utils::IdleWindow window;
   window.update(0, 1000.0, 1000.0, 250000, 8, 0.10, 0.0);
@@ -365,17 +368,22 @@ TEST(IdleWindowTest, IgnoresHighProcessCpu) {
 
 TEST(DomainCounterTest, AcceptsZeroSample) {
   namespace fs = std::filesystem;
-  const fs::path path =
-      fs::temp_directory_path() /
-      ("poirot-counter-zero-" + std::to_string(getpid()));
-  { std::ofstream out(path); out << "0\n"; }
+  const fs::path path = fs::temp_directory_path() /
+                        ("poirot-counter-zero-" + std::to_string(getpid()));
+  {
+    std::ofstream out(path);
+    out << "0\n";
+  }
   const int fd = open(path.c_str(), O_RDONLY);
   ASSERT_GE(fd, 0);
   poirot::utils::DomainCounter counter;
   counter.fd = fd;
   counter.max_uj = 1000.0;
   EXPECT_DOUBLE_EQ(counter.read(fd), 0.0);
-  { std::ofstream out(path, std::ios::trunc); out << "100\n"; }
+  {
+    std::ofstream out(path, std::ios::trunc);
+    out << "100\n";
+  }
   EXPECT_DOUBLE_EQ(counter.read(fd), 100.0);
   fs::remove(path);
 }
@@ -389,15 +397,15 @@ TEST(RaplMonitorTest, ParsePerCpuStatLine) {
 TEST(RaplMonitorTest, SocketAttributionUsesThreadPackage) {
   namespace fs = std::filesystem;
   const fs::path root =
-      fs::temp_directory_path() /
-      ("poirot-socket-" + std::to_string(getpid()));
+      fs::temp_directory_path() / ("poirot-socket-" + std::to_string(getpid()));
   fs::remove_all(root);
   auto write = [](const fs::path &path, const std::string &text) {
     std::ofstream out(path);
     out << text;
   };
   for (int package = 0; package < 2; ++package) {
-    const fs::path package_dir = root / ("intel-rapl:" + std::to_string(package));
+    const fs::path package_dir =
+        root / ("intel-rapl:" + std::to_string(package));
     fs::create_directories(package_dir);
     write(package_dir / "name", "package-" + std::to_string(package) + "\n");
     write(package_dir / "energy_uj", "1000\n");
@@ -444,9 +452,8 @@ TEST(RaplMonitorTest, EnergyResolutionFlag) {
 
 TEST(RaplMonitorTest, ShortCallPackageDeltaIsNotCached) {
   namespace fs = std::filesystem;
-  const fs::path root =
-      fs::temp_directory_path() /
-      ("poirot-package-delta-" + std::to_string(getpid()));
+  const fs::path root = fs::temp_directory_path() /
+                        ("poirot-package-delta-" + std::to_string(getpid()));
   fs::remove_all(root);
   auto write = [](const fs::path &path, const std::string &text) {
     std::ofstream out(path);
@@ -488,14 +495,13 @@ TEST(RaplMonitorTest, EnergyScopeUsesPackageBusy) {
   end.package_busy_us = 200000.0;
   end.valid = true;
 
-  RaplMonitor package_monitor("/tmp/poirot-no-rapl", "/tmp/no-cpus",
-                              "package");
+  RaplMonitor package_monitor("/tmp/poirot-no-rapl", "/tmp/no-cpus", "package");
   EXPECT_DOUBLE_EQ(
       package_monitor.calculate_call_energy_uj(start, end, 50000.0), 250.0);
 
   RaplMonitor thread_monitor("/tmp/poirot-no-rapl", "/tmp/no-cpus", "thread");
-  EXPECT_DOUBLE_EQ(
-      thread_monitor.calculate_call_energy_uj(start, end, 50000.0), 1000.0);
+  EXPECT_DOUBLE_EQ(thread_monitor.calculate_call_energy_uj(start, end, 50000.0),
+                   1000.0);
 }
 
 TEST(RaplMonitorTest, RateWindowUsesPackageBusyScope) {

@@ -29,9 +29,7 @@ ENERGY_FIELDS = [
 
 def _source() -> str:
     return (
-        Path(__file__).resolve().parents[1]
-        / "src"
-        / "poirot_recorder_node.cpp"
+        Path(__file__).resolve().parents[1] / "src" / "poirot_recorder_node.cpp"
     ).read_text()
 
 

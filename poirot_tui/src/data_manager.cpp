@@ -48,8 +48,7 @@ void DataManager::process_profiling_data(
   row.io_write_bytes = msg->function.call.data.io_write_bytes;
   row.ctx_switches = msg->function.call.data.ctx_switches;
   row.cpu_energy_uj = msg->function.call.data.cpu_energy_uj;
-  row.cpu_energy_exclusive_uj =
-      msg->function.call.data.cpu_energy_exclusive_uj;
+  row.cpu_energy_exclusive_uj = msg->function.call.data.cpu_energy_exclusive_uj;
   row.cpu_freq_mhz = msg->function.call.data.cpu_freq_mhz;
   row.energy_quality_flags = msg->function.call.data.energy_quality_flags;
   row.energy_quality_flags_high =
@@ -80,8 +79,7 @@ void DataManager::process_profiling_data(
   dp.io_write_bytes = msg->function.call.data.io_write_bytes;
   dp.ctx_switches = msg->function.call.data.ctx_switches;
   dp.cpu_energy_uj = msg->function.call.data.cpu_energy_uj;
-  dp.cpu_energy_exclusive_uj =
-      msg->function.call.data.cpu_energy_exclusive_uj;
+  dp.cpu_energy_exclusive_uj = msg->function.call.data.cpu_energy_exclusive_uj;
   dp.cpu_freq_mhz = msg->function.call.data.cpu_freq_mhz;
   dp.energy_quality_flags = msg->function.call.data.energy_quality_flags;
   dp.energy_quality_flags_high =

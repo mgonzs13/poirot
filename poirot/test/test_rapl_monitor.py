@@ -71,9 +71,7 @@ def test_missing_rapl_is_invalid(tmp_path):
 
 def test_dynamic_energy_subtracts_idle_baseline():
     # 1000 uJ over 100 ms, 5 uJ/ms idle -> 500 uJ dynamic.
-    assert RaplMonitor.dynamic_energy_uj(1000.0, 100_000.0, 0.005) == pytest.approx(
-        500.0
-    )
+    assert RaplMonitor.dynamic_energy_uj(1000.0, 100_000.0, 0.005) == pytest.approx(500.0)
 
 
 def test_dynamic_energy_never_negative():
@@ -103,12 +101,20 @@ def test_read_energy_uj_is_package_and_selected_is_core(tmp_path):
 
 def test_package_energy_delta_uses_package_fields():
     start = EnergySnapshot(
-        energy_uj=0.0, package_energy_uj=0.0, busy_us=0.0, time_us=0,
-        valid=True, domain="core",
+        energy_uj=0.0,
+        package_energy_uj=0.0,
+        busy_us=0.0,
+        time_us=0,
+        valid=True,
+        domain="core",
     )
     end = EnergySnapshot(
-        energy_uj=100.0, package_energy_uj=250.0, busy_us=100000.0,
-        time_us=100000, valid=True, domain="core",
+        energy_uj=100.0,
+        package_energy_uj=250.0,
+        busy_us=100000.0,
+        time_us=100000,
+        valid=True,
+        domain="core",
     )
     assert RaplMonitor.package_energy_delta_uj(start, end) == 250.0
 
@@ -142,16 +148,24 @@ def test_calculate_call_energy_subtracts_idle_rate(tmp_path):
     monitor = RaplMonitor(str(tmp_path))
     monitor._idle_window.rate_uj_per_us = 0.005
     start = EnergySnapshot(
-        energy_uj=0.0, package_energy_uj=0.0, busy_us=0.0,
-        package_busy_us=0.0, time_us=0, valid=True, domain="core",
+        energy_uj=0.0,
+        package_energy_uj=0.0,
+        busy_us=0.0,
+        package_busy_us=0.0,
+        time_us=0,
+        valid=True,
+        domain="core",
     )
     end = EnergySnapshot(
-        energy_uj=1000.0, package_energy_uj=1000.0, busy_us=100000.0,
-        package_busy_us=100000.0, time_us=100000, valid=True, domain="core",
+        energy_uj=1000.0,
+        package_energy_uj=1000.0,
+        busy_us=100000.0,
+        package_busy_us=100000.0,
+        time_us=100000,
+        valid=True,
+        domain="core",
     )
-    assert monitor.calculate_call_energy_uj(start, end, 50000.0) == pytest.approx(
-        250.0
-    )
+    assert monitor.calculate_call_energy_uj(start, end, 50000.0) == pytest.approx(250.0)
 
 
 def test_mean_frequency_mhz():
@@ -340,20 +354,24 @@ def test_nested_core_domain_is_discovered(tmp_path):
 def test_energy_scope_uses_package_busy(tmp_path):
     monitor = RaplMonitor(str(tmp_path), energy_scope="package")
     start = EnergySnapshot(
-        energy_uj=0.0, busy_us=0.0, package_busy_us=0.0, time_us=0,
+        energy_uj=0.0,
+        busy_us=0.0,
+        package_busy_us=0.0,
+        time_us=0,
         valid=True,
     )
     end = EnergySnapshot(
-        energy_uj=1000.0, busy_us=50000.0, package_busy_us=200000.0,
-        time_us=100000, valid=True,
+        energy_uj=1000.0,
+        busy_us=50000.0,
+        package_busy_us=200000.0,
+        time_us=100000,
+        valid=True,
     )
-    assert monitor.calculate_call_energy_uj(start, end, 50000.0) == pytest.approx(
-        250.0
-    )
+    assert monitor.calculate_call_energy_uj(start, end, 50000.0) == pytest.approx(250.0)
     thread_monitor = RaplMonitor(str(tmp_path), energy_scope="thread")
-    assert thread_monitor.calculate_call_energy_uj(
-        start, end, 50000.0
-    ) == pytest.approx(1000.0)
+    assert thread_monitor.calculate_call_energy_uj(start, end, 50000.0) == pytest.approx(
+        1000.0
+    )
 
 
 def test_rate_window_uses_package_busy_time(tmp_path):
@@ -373,9 +391,7 @@ def test_rate_window_uses_package_busy_time(tmp_path):
     def write_stat(package_jiffies: int, cpu_jiffies: int) -> None:
         lines = [f"cpu {package_jiffies} 0 0 1000 0 0 0 0 0 0"]
         for cpu in range(cpu_count):
-            lines.append(
-                f"cpu{cpu} {cpu_jiffies} 0 0 1000 0 0 0 0 0 0"
-            )
+            lines.append(f"cpu{cpu} {cpu_jiffies} 0 0 1000 0 0 0 0 0 0")
         stat_path.write_text("\n".join(lines) + "\n")
 
     write_stat(0, 0)
@@ -396,9 +412,7 @@ def test_rate_window_uses_package_busy_time(tmp_path):
 
     # 500 uJ / 1,000,000 us = 0.0005. The single-CPU denominator would
     # produce 0.005.
-    assert monitor._rate_window.rate_uj_per_busy_us == pytest.approx(
-        0.0005, rel=1e-6
-    )
+    assert monitor._rate_window.rate_uj_per_busy_us == pytest.approx(0.0005, rel=1e-6)
 
 
 def test_idle_window_ignores_callback_duty_cycle():

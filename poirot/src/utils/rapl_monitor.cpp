@@ -37,8 +37,7 @@ namespace utils {
 namespace fs = std::filesystem;
 
 RaplMonitor::RaplMonitor(std::string rapl_root, std::string cpu_root,
-                         std::string energy_scope,
-                         std::string proc_stat_path)
+                         std::string energy_scope, std::string proc_stat_path)
     : rapl_root_(std::move(rapl_root)), cpu_root_(std::move(cpu_root)),
       proc_stat_path_(std::move(proc_stat_path)) {
   const char *scope_env = std::getenv("POIROT_ENERGY_SCOPE");
@@ -104,8 +103,7 @@ double RaplMonitor::package_energy_delta_uj(const EnergySnapshot &start,
   return end.package_energy_uj - start.package_energy_uj;
 }
 
-double RaplMonitor::mean_freq_mhz(double start_freq_mhz,
-                                  double end_freq_mhz) {
+double RaplMonitor::mean_freq_mhz(double start_freq_mhz, double end_freq_mhz) {
   double total = 0.0;
   int count = 0;
   if (start_freq_mhz > 0.0) {
@@ -133,9 +131,8 @@ std::string RaplMonitor::snapshot_domain(const EnergySnapshot &start,
 uint8_t RaplMonitor::quality_flags(double thread_cpu_delta_us,
                                    double delta_busy_us, bool has_parent,
                                    int start_cpu_id, int end_cpu_id,
-                                   const std::string &domain,
-                                   int package_count, bool idle_calibrated,
-                                   bool overlap,
+                                   const std::string &domain, int package_count,
+                                   bool idle_calibrated, bool overlap,
                                    double process_cpu_delta_us) {
   uint8_t flags = QUALITY_OK;
   if (thread_cpu_delta_us < MIN_INTERVAL_US ||
@@ -168,7 +165,7 @@ uint8_t RaplMonitor::quality_flags(double thread_cpu_delta_us,
 }
 
 uint8_t RaplMonitor::gpu_window_flags(double wall_time_us,
-                                     double gpu_window_us) {
+                                      double gpu_window_us) {
   return gpu_window_us > wall_time_us && wall_time_us > 0.0 ? 1 : 0;
 }
 
@@ -206,14 +203,14 @@ void IdleWindow::update(int64_t now_us, double energy_uj, double busy_us,
 
   const int64_t wall_us = now_us - this->start_time_us;
   const double delta_energy_uj = energy_uj - this->start_energy_uj;
-  const double delta_process_cpu_us = process_cpu_us - this->start_process_cpu_us;
+  const double delta_process_cpu_us =
+      process_cpu_us - this->start_process_cpu_us;
   (void)busy_us;
   (void)cpu_count;
   const double busy_fraction =
       wall_us > 0 ? delta_process_cpu_us / static_cast<double>(wall_us) : 1.0;
   if (delta_energy_uj > 0.0 && busy_fraction <= min_idle_fraction) {
-    this->rate_uj_per_us =
-        delta_energy_uj / static_cast<double>(wall_us);
+    this->rate_uj_per_us = delta_energy_uj / static_cast<double>(wall_us);
   }
 
   this->start_time_us = now_us;
@@ -285,17 +282,16 @@ RaplMonitor::discover_domains() {
 
   for (const auto &[package_entry, package_path] : packages) {
     add("package", package_path);
-    std::string package_name =
-        SysfsReader::read_string(package_path + "/name");
+    std::string package_name = SysfsReader::read_string(package_path + "/name");
     std::string digits;
     for (char c : package_name) {
       if (std::isdigit(static_cast<unsigned char>(c))) {
         digits.push_back(c);
       }
     }
-    this->package_ids_.push_back(digits.empty()
-                                     ? static_cast<int>(this->package_ids_.size())
-                                     : std::stoi(digits));
+    this->package_ids_.push_back(
+        digits.empty() ? static_cast<int>(this->package_ids_.size())
+                       : std::stoi(digits));
 
     std::vector<std::string> candidates;
     for (fs::directory_iterator it(package_path, error), end;
@@ -421,8 +417,7 @@ int RaplMonitor::socket_for_cpu(int cpu_id) const {
   if (cpu_id < 0) {
     return -1;
   }
-  const std::string path = this->cpu_root_ + "/cpu" +
-                           std::to_string(cpu_id) +
+  const std::string path = this->cpu_root_ + "/cpu" + std::to_string(cpu_id) +
                            "/topology/physical_package_id";
   std::ifstream input(path);
   if (!input.is_open()) {
@@ -559,18 +554,17 @@ EnergySnapshot RaplMonitor::read_snapshot() {
   const int socket_id = std::get<0>(topology);
   const int core_type = std::get<1>(topology);
   const bool smt_enabled = std::get<2>(topology);
-  const double socket_energy_uj = this->read_domain_for_socket_uj_locked(
-      this->selected_domain_, socket_id);
+  const double socket_energy_uj =
+      this->read_domain_for_socket_uj_locked(this->selected_domain_, socket_id);
   const bool single_package = this->domain_paths_["package"].size() == 1;
   const double energy_uj =
       single_package && socket_energy_uj >= 0.0
           ? socket_energy_uj
           : this->read_domain_uj_locked(this->selected_domain_);
-  double package_uj =
-      single_package && this->selected_domain_ == "package" &&
-              socket_energy_uj >= 0.0
-          ? socket_energy_uj
-          : this->read_domain_uj_locked("package");
+  double package_uj = single_package && this->selected_domain_ == "package" &&
+                              socket_energy_uj >= 0.0
+                          ? socket_energy_uj
+                          : this->read_domain_uj_locked("package");
   if (package_uj < 0.0) {
     package_uj = energy_uj;
   }
@@ -601,18 +595,17 @@ EnergySnapshot RaplMonitor::read_snapshot() {
 
   const double attribution_energy_uj =
       snapshot.socket_valid ? snapshot.socket_energy_uj : snapshot.energy_uj;
-  const double attribution_busy_us =
-      this->energy_scope_ == "package" ? snapshot.package_busy_us
-                                       : snapshot.busy_us;
+  const double attribution_busy_us = this->energy_scope_ == "package"
+                                         ? snapshot.package_busy_us
+                                         : snapshot.busy_us;
   if (snapshot.valid) {
     this->idle_window_.update(
         now_us, attribution_energy_uj, attribution_busy_us, RATE_WINDOW_US,
         this->cpu_count_, this->idle_window_.min_idle_fraction,
         snapshot.process_cpu_us);
-    this->rate_window_.update(now_us, attribution_energy_uj,
-                              attribution_busy_us, RATE_WINDOW_US,
-                              this->idle_window_.rate_uj_per_us,
-                              MIN_ENERGY_DELTA_UJ);
+    this->rate_window_.update(
+        now_us, attribution_energy_uj, attribution_busy_us, RATE_WINDOW_US,
+        this->idle_window_.rate_uj_per_us, MIN_ENERGY_DELTA_UJ);
   }
 
   return snapshot;
@@ -626,11 +619,11 @@ double RaplMonitor::calculate_call_energy_uj(const EnergySnapshot &start,
   }
 
   const double delta_energy_uj = end.energy_uj - start.energy_uj;
-  const double delta_busy_us =
-      this->energy_scope_ == "package"
-          ? end.package_busy_us - start.package_busy_us
-          : end.busy_us - start.busy_us;
-  const int64_t delta_wall_us = std::max<int64_t>(0, end.time_us - start.time_us);
+  const double delta_busy_us = this->energy_scope_ == "package"
+                                   ? end.package_busy_us - start.package_busy_us
+                                   : end.busy_us - start.busy_us;
+  const int64_t delta_wall_us =
+      std::max<int64_t>(0, end.time_us - start.time_us);
 
   std::lock_guard<std::mutex> lock(this->rapl_mutex_);
   const double dynamic_energy_uj = RaplMonitor::dynamic_energy_uj(

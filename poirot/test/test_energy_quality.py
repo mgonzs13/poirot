@@ -70,9 +70,7 @@ def test_data_message_has_energy_context_fields():
 
 
 def test_idle_not_calibrated_flag():
-    flags = RaplMonitor.quality_flags(
-        50000.0, 50000.0, False, 3, 3, "core", 1, False
-    )
+    flags = RaplMonitor.quality_flags(50000.0, 50000.0, False, 3, 3, "core", 1, False)
     assert flags & QUALITY_IDLE_NOT_CALIBRATED
 
 

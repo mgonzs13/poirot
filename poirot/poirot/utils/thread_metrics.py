@@ -88,9 +88,7 @@ class ThreadMetrics:
         # Optional value caches for the slow /proc metrics. Disabled by
         # default so per-call deltas stay per-call; enable with
         # POIROT_METRIC_CACHE_US for high-rate workloads.
-        self._metric_cache_us = int(
-            os.environ.get("POIROT_METRIC_CACHE_US", "0") or 0
-        )
+        self._metric_cache_us = int(os.environ.get("POIROT_METRIC_CACHE_US", "0") or 0)
         self._memory_cache_time = 0.0
         self._memory_cache_kb = 0
         self._memory_cache_hits = 0
@@ -153,9 +151,7 @@ class ThreadMetrics:
         if cached is not None and now - cached[1] < 0.1:
             return cached[0]
 
-        freq_path = (
-            f"/sys/devices/system/cpu/cpu{cpu_id}/cpufreq/scaling_cur_freq"
-        )
+        freq_path = f"/sys/devices/system/cpu/cpu{cpu_id}/cpufreq/scaling_cur_freq"
         try:
             with open(freq_path, "r") as handle:
                 freq = self.parse_scaling_freq_khz(handle.read())
@@ -176,9 +172,7 @@ class ThreadMetrics:
                         if line.startswith("processor"):
                             current_cpu = int(line.split(":", 1)[1].strip())
                         elif line.startswith("cpu MHz") and current_cpu >= 0:
-                            freqs[current_cpu] = float(
-                                line.split(":", 1)[1].strip()
-                            )
+                            freqs[current_cpu] = float(line.split(":", 1)[1].strip())
             except (OSError, ValueError, IndexError):
                 freqs = {}
             self._cpuinfo_cache = (now, freqs)
@@ -306,13 +300,9 @@ class ThreadMetrics:
                 with open(io_path, "r") as f:
                     for line in f:
                         if line.startswith("read_bytes:"):
-                            io_bytes.read_bytes = int(
-                                line.split(":", 1)[1].strip()
-                            )
+                            io_bytes.read_bytes = int(line.split(":", 1)[1].strip())
                         elif line.startswith("write_bytes:"):
-                            io_bytes.write_bytes = int(
-                                line.split(":", 1)[1].strip()
-                            )
+                            io_bytes.write_bytes = int(line.split(":", 1)[1].strip())
             except (OSError, ValueError):
                 pass
 

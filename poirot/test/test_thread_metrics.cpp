@@ -119,8 +119,8 @@ TEST(ThreadMetricsTest, ParsesScalingFrequency) {
   EXPECT_DOUBLE_EQ(
       poirot::utils::ThreadMetrics::parse_scaling_freq_khz("3200000\n"),
       3200.0);
-  EXPECT_DOUBLE_EQ(
-      poirot::utils::ThreadMetrics::parse_scaling_freq_khz("bad"), 0.0);
+  EXPECT_DOUBLE_EQ(poirot::utils::ThreadMetrics::parse_scaling_freq_khz("bad"),
+                   0.0);
 }
 
 TEST(ThreadMetricsTest, CpuContextIsSafeWhenUnavailable) {
@@ -155,7 +155,6 @@ TEST(ThreadMetricsTest, ForkReopensCachedMemoryDescriptor) {
   EXPECT_TRUE(WIFEXITED(status));
   EXPECT_EQ(WEXITSTATUS(status), 0);
 }
-
 
 TEST(ThreadMetricsTest, MetricValueCachesHitWithinTtl) {
   setenv("POIROT_METRIC_CACHE_US", "1000000", 1);

@@ -195,7 +195,6 @@ TEST_F(ChildProfilingTest, MacroWithChildrenProfilesBusyChild) {
   EXPECT_GT(received->function.call.data.child_cpu_time_us, 0);
 }
 
-
 namespace {
 void burn_cpu_for_ms(int milliseconds) {
   const auto start = std::chrono::steady_clock::now();

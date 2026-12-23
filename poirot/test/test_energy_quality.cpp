@@ -25,8 +25,8 @@ TEST(EnergyQualityTest, FlagsShortAndNested) {
 }
 
 TEST(EnergyQualityTest, FlagsFrequencyChangeAndFallback) {
-  auto flags = RaplMonitor::quality_flags(50000.0, 50000.0, false, 3, 7,
-                                          "package");
+  auto flags =
+      RaplMonitor::quality_flags(50000.0, 50000.0, false, 3, 7, "package");
   EXPECT_TRUE(flags & poirot::utils::QUALITY_FREQ_CHANGED);
   EXPECT_TRUE(flags & poirot::utils::QUALITY_DOMAIN_FALLBACK);
 }
@@ -41,14 +41,14 @@ TEST(EnergyQualityTest, ComputesCycles) {
 }
 
 TEST(EnergyQualityTest, FlagsUncalibratedIdle) {
-  auto flags = RaplMonitor::quality_flags(50000.0, 50000.0, false, 3, 3,
-                                          "core", 1, false);
+  auto flags = RaplMonitor::quality_flags(50000.0, 50000.0, false, 3, 3, "core",
+                                          1, false);
   EXPECT_TRUE(flags & poirot::utils::QUALITY_IDLE_NOT_CALIBRATED);
 }
 
 TEST(EnergyQualityTest, FlagsOverlapAndMultiProcess) {
-  auto flags = RaplMonitor::quality_flags(50000.0, 50000.0, false, 3, 3,
-                                          "core", 1, true, true, 100000.0);
+  auto flags = RaplMonitor::quality_flags(50000.0, 50000.0, false, 3, 3, "core",
+                                          1, true, true, 100000.0);
   EXPECT_TRUE(flags & poirot::utils::QUALITY_OVERLAP);
   EXPECT_TRUE(flags & poirot::utils::QUALITY_MULTI_PROCESS);
 }

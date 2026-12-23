@@ -131,9 +131,7 @@ class Poirot:
         # Statistics storage
         self._statistics: Dict[str, FunctionStats] = {}
         self._statistics_lock = threading.RLock()
-        self._max_functions = max(
-            1, int(os.environ.get("POIROT_MAX_FUNCTIONS", "1000"))
-        )
+        self._max_functions = max(1, int(os.environ.get("POIROT_MAX_FUNCTIONS", "1000")))
 
         # Process metadata is refreshed every 100 calls, not on every call.
         self._process_data_counter = 0
@@ -501,18 +499,14 @@ class Poirot:
         # CPU energy was attributed after the context pop, using the combined
         # thread + child CPU basis when include_children is enabled.
         child_cpu_energy_uj = ctx.direct_child_cpu_energy_uj
-        thread_cpu_energy_uj = reconcile_nested_energy(
-            cpu_energy_uj, child_cpu_energy_uj
-        )
+        thread_cpu_energy_uj = reconcile_nested_energy(cpu_energy_uj, child_cpu_energy_uj)
         cpu_energy_exclusive_uj = thread_cpu_energy_uj - child_cpu_energy_uj
 
         if has_parent:
             with self._contexts_lock:
                 parent_stack = self._thread_contexts.get(thread_id, [])
                 if parent_stack:
-                    parent_stack[-1].direct_child_cpu_energy_uj += (
-                        thread_cpu_energy_uj
-                    )
+                    parent_stack[-1].direct_child_cpu_energy_uj += thread_cpu_energy_uj
 
         # Total energy
         total_energy_uj = thread_cpu_energy_uj + gpu_energy_delta_uj
@@ -604,9 +598,7 @@ class Poirot:
             high_flags |= 8
         if end_cpu_snapshot.smt_enabled:
             high_flags |= 16
-        if not self._rapl_monitor.energy_resolution_ok(
-            combined_dynamic_energy_uj
-        ):
+        if not self._rapl_monitor.energy_resolution_ok(combined_dynamic_energy_uj):
             high_flags |= 32
         if self._rapl_monitor.energy_scope == "package":
             high_flags |= 64

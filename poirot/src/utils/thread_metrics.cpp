@@ -123,9 +123,9 @@ double ThreadMetrics::read_cpu_freq_mhz(int cpu_id) const {
     }
   }
 
-  const std::string freq_path =
-      "/sys/devices/system/cpu/cpu" + std::to_string(cpu_id) +
-      "/cpufreq/scaling_cur_freq";
+  const std::string freq_path = "/sys/devices/system/cpu/cpu" +
+                                std::to_string(cpu_id) +
+                                "/cpufreq/scaling_cur_freq";
   std::ifstream freq_file(freq_path);
   if (freq_file.is_open()) {
     std::string text;
@@ -226,7 +226,8 @@ int64_t ThreadMetrics::read_memory_kb() const {
     std::lock_guard<std::mutex> lock(this->metric_mutex_);
     if (this->memory_cache_kb_ > 0 &&
         std::chrono::duration_cast<std::chrono::microseconds>(
-            now - this->memory_cache_time_).count() < this->metric_cache_us_) {
+            now - this->memory_cache_time_)
+                .count() < this->metric_cache_us_) {
       ++this->memory_cache_hits_;
       return this->memory_cache_kb_;
     }
@@ -271,7 +272,8 @@ ThreadIoBytes ThreadMetrics::read_io_bytes() const {
     std::lock_guard<std::mutex> lock(this->metric_mutex_);
     if (this->io_cache_time_ != std::chrono::steady_clock::time_point{} &&
         std::chrono::duration_cast<std::chrono::microseconds>(
-            now - this->io_cache_time_).count() < this->metric_cache_us_) {
+            now - this->io_cache_time_)
+                .count() < this->metric_cache_us_) {
       ++this->io_cache_hits_;
       return this->io_cache_;
     }

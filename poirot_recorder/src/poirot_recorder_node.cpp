@@ -38,7 +38,8 @@ PoirotRecorderNode::PoirotRecorderNode()
   const int64_t max_file_bytes = this->get_parameter("max_file_bytes").as_int();
   this->max_file_bytes_ =
       max_file_bytes > 0 ? static_cast<uint64_t>(max_file_bytes) : 0;
-  const int flush_interval = this->get_parameter("flush_interval_rows").as_int();
+  const int flush_interval =
+      this->get_parameter("flush_interval_rows").as_int();
   this->flush_interval_rows_ =
       flush_interval > 0 ? static_cast<size_t>(flush_interval) : 1;
   const int max_rotated = this->get_parameter("max_rotated_files").as_int();
@@ -89,7 +90,8 @@ PoirotRecorderNode::~PoirotRecorderNode() {
 }
 
 void PoirotRecorderNode::write_csv_header() {
-  this->csv_file_ << std::setprecision(std::numeric_limits<double>::max_digits10);
+  this->csv_file_ << std::setprecision(
+      std::numeric_limits<double>::max_digits10);
   this->csv_file_
       << "schema_version,timestamp_sec,timestamp_nanosec,"
       << "os_name,os_version,hostname,cpu_model,cpu_cores,mem_total_kb,"
@@ -100,11 +102,13 @@ void PoirotRecorderNode::write_csv_header() {
       << "function_name,file,line,call_count,wall_time_us,"
       << "cpu_time_us,process_cpu_time_us,system_cpu_time_us,"
       << "memory_kb,io_read_bytes,io_write_bytes,"
-      << "ctx_switches,cpu_energy_uj,cpu_total_energy_uj,cpu_selected_energy_uj,"
+      << "ctx_switches,cpu_energy_uj,cpu_total_energy_uj,cpu_selected_energy_"
+         "uj,"
       << "cpu_energy_exclusive_uj,cpu_energy_domain,cpu_id,"
       << "cpu_freq_mhz,cpu_cycles,energy_quality_flags,"
       << "gpu_mem_kb,gpu_energy_uj,gpu_utilization_percent,"
-      << "total_energy_uj,co2_ug,gpu_window_us,energy_quality_flags_high,dropped_messages\n";
+      << "total_energy_uj,co2_ug,gpu_window_us,energy_quality_flags_high,"
+         "dropped_messages\n";
 }
 
 void PoirotRecorderNode::rotate_csv() {
@@ -113,10 +117,10 @@ void PoirotRecorderNode::rotate_csv() {
   }
   std::error_code error;
   ++this->rotation_index_;
-  std::filesystem::rename(
-      this->csv_file_path_,
-      this->csv_file_path_ + "." + std::to_string(this->rotation_index_),
-      error);
+  std::filesystem::rename(this->csv_file_path_,
+                          this->csv_file_path_ + "." +
+                              std::to_string(this->rotation_index_),
+                          error);
   if (this->max_rotated_files_ > 0 &&
       this->rotation_index_ > this->max_rotated_files_) {
     std::error_code remove_error;
@@ -141,81 +145,79 @@ void PoirotRecorderNode::data_callback(
   }
 
   // Write data row
-  this->csv_file_ << "1," << msg->timestamp.sec << "," << msg->timestamp.nanosec
-                  << ","
+  this->csv_file_
+      << "1," << msg->timestamp.sec << "," << msg->timestamp.nanosec
+      << ","
 
-                  // System Info
-                  << this->escape_csv(msg->system_info.os_name) << ","
-                  << this->escape_csv(msg->system_info.os_version) << ","
-                  << this->escape_csv(msg->system_info.hostname) << ","
-                  << this->escape_csv(msg->system_info.cpu_info.model) << ","
-                  << msg->system_info.cpu_info.cores << ","
-                  << msg->system_info.cpu_info.mem_total_kb
-                  << ","
+      // System Info
+      << this->escape_csv(msg->system_info.os_name) << ","
+      << this->escape_csv(msg->system_info.os_version) << ","
+      << this->escape_csv(msg->system_info.hostname) << ","
+      << this->escape_csv(msg->system_info.cpu_info.model) << ","
+      << msg->system_info.cpu_info.cores << ","
+      << msg->system_info.cpu_info.mem_total_kb
+      << ","
 
-                  // GPU Info
-                  << (msg->system_info.gpu_info.available ? "1" : "0") << ","
-                  << this->escape_csv(msg->system_info.gpu_info.model) << ","
-                  << this->escape_csv(msg->system_info.gpu_info.vendor) << ","
-                  << msg->system_info.gpu_info.mem_total_kb << ","
-                  << msg->system_info.gpu_info.tdp_watts << ","
-                  << static_cast<int>(msg->system_info.gpu_info.tdp_watts_type)
-                  << ","
-                  << (msg->system_info.gpu_info.power_monitoring ? "1" : "0")
-                  << ","
+      // GPU Info
+      << (msg->system_info.gpu_info.available ? "1" : "0") << ","
+      << this->escape_csv(msg->system_info.gpu_info.model) << ","
+      << this->escape_csv(msg->system_info.gpu_info.vendor) << ","
+      << msg->system_info.gpu_info.mem_total_kb << ","
+      << msg->system_info.gpu_info.tdp_watts << ","
+      << static_cast<int>(msg->system_info.gpu_info.tdp_watts_type) << ","
+      << (msg->system_info.gpu_info.power_monitoring ? "1" : "0")
+      << ","
 
-                  // CO2 Info
-                  << this->escape_csv(msg->system_info.co2_info.country_code)
-                  << "," << this->escape_csv(msg->system_info.co2_info.date)
-                  << ","
-                  << (msg->system_info.co2_info.co2_factor_loaded ? "1" : "0")
-                  << "," << msg->system_info.co2_info.co2_factor_kg_per_kwh
-                  << ","
+      // CO2 Info
+      << this->escape_csv(msg->system_info.co2_info.country_code) << ","
+      << this->escape_csv(msg->system_info.co2_info.date) << ","
+      << (msg->system_info.co2_info.co2_factor_loaded ? "1" : "0") << ","
+      << msg->system_info.co2_info.co2_factor_kg_per_kwh
+      << ","
 
-                  // Process Info
-                  << msg->process_info.pid << ","
-                  << std::to_string(msg->process_info.threads)
-                  << ","
+      // Process Info
+      << msg->process_info.pid << ","
+      << std::to_string(msg->process_info.threads)
+      << ","
 
-                  // Function Call Info
-                  << this->escape_csv(msg->function.name) << ","
-                  << this->escape_csv(msg->function.file) << ","
-                  << msg->function.line << "," << msg->function.call_count
-                  << ","
+      // Function Call Info
+      << this->escape_csv(msg->function.name) << ","
+      << this->escape_csv(msg->function.file) << "," << msg->function.line
+      << "," << msg->function.call_count
+      << ","
 
-                  // CPU metrics
-                  << msg->function.call.data.wall_time_us << ","
-                  << msg->function.call.data.cpu_time_us << ","
-                  << msg->function.call.data.process_cpu_time_us << ","
-                  << msg->function.call.data.system_cpu_time_us << ","
-                  << msg->function.call.data.mem_kb << ","
-                  << msg->function.call.data.io_read_bytes << ","
-                  << msg->function.call.data.io_write_bytes << ","
-                  << msg->function.call.data.ctx_switches << ","
-                  << msg->function.call.data.cpu_energy_uj << ","
-                  << msg->function.call.data.cpu_total_energy_uj << ","
-                  << msg->function.call.data.cpu_selected_energy_uj << ","
-                  << msg->function.call.data.cpu_energy_exclusive_uj << ","
-                  << this->escape_csv(msg->function.call.data.cpu_energy_domain)
-                  << "," << msg->function.call.data.cpu_id << ","
-                  << msg->function.call.data.cpu_freq_mhz << ","
-                  << msg->function.call.data.cpu_cycles << ","
-                  << static_cast<int>(msg->function.call.data.energy_quality_flags)
-                  << ","
+      // CPU metrics
+      << msg->function.call.data.wall_time_us << ","
+      << msg->function.call.data.cpu_time_us << ","
+      << msg->function.call.data.process_cpu_time_us << ","
+      << msg->function.call.data.system_cpu_time_us << ","
+      << msg->function.call.data.mem_kb << ","
+      << msg->function.call.data.io_read_bytes << ","
+      << msg->function.call.data.io_write_bytes << ","
+      << msg->function.call.data.ctx_switches << ","
+      << msg->function.call.data.cpu_energy_uj << ","
+      << msg->function.call.data.cpu_total_energy_uj << ","
+      << msg->function.call.data.cpu_selected_energy_uj << ","
+      << msg->function.call.data.cpu_energy_exclusive_uj << ","
+      << this->escape_csv(msg->function.call.data.cpu_energy_domain) << ","
+      << msg->function.call.data.cpu_id << ","
+      << msg->function.call.data.cpu_freq_mhz << ","
+      << msg->function.call.data.cpu_cycles << ","
+      << static_cast<int>(msg->function.call.data.energy_quality_flags)
+      << ","
 
-                  // GPU metrics
-                  << msg->function.call.data.gpu_mem_kb << ","
-                  << msg->function.call.data.gpu_energy_uj << ","
-                  << msg->function.call.data.gpu_utilization_percent
-                  << ","
+      // GPU metrics
+      << msg->function.call.data.gpu_mem_kb << ","
+      << msg->function.call.data.gpu_energy_uj << ","
+      << msg->function.call.data.gpu_utilization_percent
+      << ","
 
-                  // Total energy
-                  << msg->function.call.data.total_energy_uj << ","
-                  << msg->function.call.data.co2_ug << ","
-                  << msg->function.call.data.gpu_window_us << ","
-                  << static_cast<int>(
-                         msg->function.call.data.energy_quality_flags_high)
-                  << "," << msg->dropped_messages << "\n";
+      // Total energy
+      << msg->function.call.data.total_energy_uj << ","
+      << msg->function.call.data.co2_ug << ","
+      << msg->function.call.data.gpu_window_us << ","
+      << static_cast<int>(msg->function.call.data.energy_quality_flags_high)
+      << "," << msg->dropped_messages << "\n";
 
   if (this->flush_interval_rows_ <= 1 ||
       this->record_count_ % this->flush_interval_rows_ == 0) {
@@ -223,8 +225,7 @@ void PoirotRecorderNode::data_callback(
   }
 
   if (this->max_file_bytes_ > 0 &&
-      static_cast<uint64_t>(this->csv_file_.tellp()) >=
-          this->max_file_bytes_) {
+      static_cast<uint64_t>(this->csv_file_.tellp()) >= this->max_file_bytes_) {
     this->rotate_csv();
   }
 

@@ -194,9 +194,7 @@ class RateWindow:
 
         delta_wall_us = now_us - self.start_time_us
         delta_energy_uj = (
-            energy_uj
-            - self.start_energy_uj
-            - idle_rate_uj_per_us * delta_wall_us
+            energy_uj - self.start_energy_uj - idle_rate_uj_per_us * delta_wall_us
         )
         delta_busy_us = busy_us - self.start_busy_us
         if (
@@ -365,9 +363,7 @@ class RaplMonitor:
         idle_rate_uj_per_us: float,
     ) -> float:
         """Return the non-idle part of a measured energy delta."""
-        return max(
-            0.0, delta_energy_uj - idle_rate_uj_per_us * max(0.0, delta_wall_us)
-        )
+        return max(0.0, delta_energy_uj - idle_rate_uj_per_us * max(0.0, delta_wall_us))
 
     @staticmethod
     def online_cpu_count() -> int:
@@ -381,9 +377,7 @@ class RaplMonitor:
         return os.cpu_count() or 1
 
     @staticmethod
-    def snapshot_domain(
-        start: EnergySnapshot, end: EnergySnapshot
-    ) -> str:
+    def snapshot_domain(start: EnergySnapshot, end: EnergySnapshot) -> str:
         """Return a domain name only when the corresponding snapshot is valid."""
         if end.valid and end.domain:
             return end.domain
@@ -398,9 +392,7 @@ class RaplMonitor:
         return sum(valid) / len(valid) if valid else 0.0
 
     @staticmethod
-    def package_energy_delta_uj(
-        start: EnergySnapshot, end: EnergySnapshot
-    ) -> float:
+    def package_energy_delta_uj(start: EnergySnapshot, end: EnergySnapshot) -> float:
         """Return the raw package-domain delta for a call."""
         if not start.valid or not end.valid:
             return 0.0
@@ -421,10 +413,7 @@ class RaplMonitor:
     ) -> int:
         """Return the bitmask of attribution caveats for one call."""
         flags = QUALITY_OK
-        if (
-            thread_cpu_delta_us < MIN_INTERVAL_US
-            or delta_busy_us < MIN_INTERVAL_US
-        ):
+        if thread_cpu_delta_us < MIN_INTERVAL_US or delta_busy_us < MIN_INTERVAL_US:
             flags |= QUALITY_SHORT_INTERVAL
         if has_parent:
             flags |= QUALITY_NESTED
@@ -438,10 +427,7 @@ class RaplMonitor:
             flags |= QUALITY_IDLE_NOT_CALIBRATED
         if overlap:
             flags |= QUALITY_OVERLAP
-        if (
-            thread_cpu_delta_us > 0.0
-            and process_cpu_delta_us > 1.5 * thread_cpu_delta_us
-        ):
+        if thread_cpu_delta_us > 0.0 and process_cpu_delta_us > 1.5 * thread_cpu_delta_us:
             flags |= QUALITY_MULTI_PROCESS
         return flags
 
@@ -467,8 +453,9 @@ class RaplMonitor:
             return 0.0
         return cpu_time_us * freq_mhz
 
-    def _add_domain(self, domains: dict[str, list[str]], key: str,
-                    domain_path: str) -> None:
+    def _add_domain(
+        self, domains: dict[str, list[str]], key: str, domain_path: str
+    ) -> None:
         """Open one domain counter and append it to the domain bucket."""
         name_path = os.path.join(domain_path, "name")
         energy_path = os.path.join(domain_path, "energy_uj")
@@ -487,9 +474,7 @@ class RaplMonitor:
             return
 
         domains.setdefault(key, []).append(domain_path)
-        self._counters.setdefault(key, []).append(
-            DomainCounter(fd=fd, max_uj=max_uj)
-        )
+        self._counters.setdefault(key, []).append(DomainCounter(fd=fd, max_uj=max_uj))
 
     def _discover_domains(self) -> dict[str, list[str]]:
         """Discover all package/core/uncore domains and open their counters."""
@@ -570,9 +555,7 @@ class RaplMonitor:
         for entry in entries:
             if not entry.startswith("cpu"):
                 continue
-            path = os.path.join(
-                self._cpu_root, entry, "cpufreq", "cpuinfo_max_freq"
-            )
+            path = os.path.join(self._cpu_root, entry, "cpufreq", "cpuinfo_max_freq")
             try:
                 with open(path, "r") as handle:
                     maximum = max(maximum, int(handle.read().strip()))
@@ -584,9 +567,7 @@ class RaplMonitor:
         """Return the hybrid core type (1 = E-core, 2 = P-core), or -1."""
         if cpu_id < 0:
             return -1
-        path = os.path.join(
-            self._cpu_root, f"cpu{cpu_id}", "topology", "core_type"
-        )
+        path = os.path.join(self._cpu_root, f"cpu{cpu_id}", "topology", "core_type")
         try:
             with open(path, "r") as handle:
                 return int(handle.read().strip())
@@ -641,9 +622,7 @@ class RaplMonitor:
         except ValueError:
             return -1
 
-    def _read_domain_for_socket_uj_locked(
-        self, domain: str, socket_id: int
-    ) -> float:
+    def _read_domain_for_socket_uj_locked(self, domain: str, socket_id: int) -> float:
         """Read the domain counter for one package; caller holds _rapl_mutex."""
         counters = self._counters.get(domain, [])
         if socket_id < 0 or socket_id >= len(counters):
@@ -693,9 +672,7 @@ class RaplMonitor:
     def _read_process_cpu_us() -> float:
         """Return process CPU time in microseconds."""
         try:
-            return float(
-                time.clock_gettime(time.CLOCK_PROCESS_CPUTIME_ID) * 1_000_000.0
-            )
+            return float(time.clock_gettime(time.CLOCK_PROCESS_CPUTIME_ID) * 1_000_000.0)
         except (AttributeError, OSError):
             return 0.0
 
@@ -803,9 +780,7 @@ class RaplMonitor:
             )
 
             attribution_energy_uj = (
-                snapshot.socket_energy_uj
-                if snapshot.socket_valid
-                else snapshot.energy_uj
+                snapshot.socket_energy_uj if snapshot.socket_valid else snapshot.energy_uj
             )
             attribution_busy_us = (
                 snapshot.package_busy_us
@@ -852,11 +827,7 @@ class RaplMonitor:
         if not start.valid or not end.valid:
             return 0.0
 
-        if (
-            start.socket_valid
-            and end.socket_valid
-            and start.socket_id == end.socket_id
-        ):
+        if start.socket_valid and end.socket_valid and start.socket_id == end.socket_id:
             delta_energy_uj = end.socket_energy_uj - start.socket_energy_uj
         else:
             delta_energy_uj = end.energy_uj - start.energy_uj

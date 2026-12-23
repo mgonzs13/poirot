@@ -84,9 +84,7 @@ class Co2Manager:
         try:
             with open(self._cache_path(), "r") as handle:
                 data = json.load(handle)
-            max_age = float(
-                os.environ.get("POIROT_CO2_MAX_AGE_S", str(30 * 24 * 3600))
-            )
+            max_age = float(os.environ.get("POIROT_CO2_MAX_AGE_S", str(30 * 24 * 3600)))
             timestamp = float(data.get("timestamp", 0.0))
             if (
                 data.get("country_code") == country

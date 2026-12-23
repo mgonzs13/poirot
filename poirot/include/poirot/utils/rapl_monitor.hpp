@@ -176,8 +176,7 @@ struct RateWindow {
    */
   void update(int64_t now_us, double energy_uj, double busy_us,
               int64_t window_us, double idle_rate_uj_per_us = 0.0,
-              double min_energy_uj = 0.0,
-              int64_t max_window_us = 1000000);
+              double min_energy_uj = 0.0, int64_t max_window_us = 1000000);
 };
 
 static constexpr uint8_t QUALITY_OK = 0;
@@ -216,8 +215,8 @@ public:
    * @param domains Domain name -> sysfs path.
    * @return "core" when present, otherwise "package", otherwise empty.
    */
-  static std::string select_domain(
-      const std::map<std::string, std::vector<std::string>> &domains);
+  static std::string
+  select_domain(const std::map<std::string, std::vector<std::string>> &domains);
 
   /**
    * @brief Return the non-idle part of a measured energy delta.
@@ -226,8 +225,7 @@ public:
    * @param idle_rate_uj_per_us Idle energy per wall microsecond.
    * @return Dynamic energy in microjoules (never negative).
    */
-  static double dynamic_energy_uj(double delta_energy_uj,
-                                  double delta_wall_us,
+  static double dynamic_energy_uj(double delta_energy_uj, double delta_wall_us,
                                   double idle_rate_uj_per_us);
 
   /**
@@ -257,10 +255,9 @@ public:
    * @param domain Selected RAPL domain.
    * @return Bitmask of QUALITY_* flags.
    */
-  static uint8_t quality_flags(double thread_cpu_delta_us,
-                               double delta_busy_us, bool has_parent,
-                               int start_cpu_id, int end_cpu_id,
-                               const std::string &domain,
+  static uint8_t quality_flags(double thread_cpu_delta_us, double delta_busy_us,
+                               bool has_parent, int start_cpu_id,
+                               int end_cpu_id, const std::string &domain,
                                int package_count = 1,
                                bool idle_calibrated = true,
                                bool overlap = false,

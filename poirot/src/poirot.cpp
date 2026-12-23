@@ -67,8 +67,8 @@ Poirot::Poirot()
   // Create profiling data publisher with optional QoS overrides.
   const char *qos_depth_env = std::getenv("POIROT_QOS_DEPTH");
   const char *qos_reliable_env = std::getenv("POIROT_QOS_RELIABLE");
-  rclcpp::QoS qos(qos_depth_env != nullptr ? std::max(1, std::atoi(qos_depth_env))
-                                           : 100);
+  rclcpp::QoS qos(
+      qos_depth_env != nullptr ? std::max(1, std::atoi(qos_depth_env)) : 100);
   const bool qos_reliable =
       qos_reliable_env == nullptr || std::string(qos_reliable_env) != "0";
   if (qos_reliable) {
@@ -456,8 +456,7 @@ void Poirot::stop_profiling() {
   const double child_cpu_energy_uj = ctx.direct_child_cpu_energy_uj;
   double thread_cpu_energy_uj =
       Poirot::reconcile_nested_energy(cpu_energy_uj, child_cpu_energy_uj);
-  double cpu_energy_exclusive_uj =
-      thread_cpu_energy_uj - child_cpu_energy_uj;
+  double cpu_energy_exclusive_uj = thread_cpu_energy_uj - child_cpu_energy_uj;
 
   if (has_parent) {
     std::lock_guard<std::mutex> lock(this->contexts_mutex_);
@@ -502,9 +501,8 @@ void Poirot::stop_profiling() {
       (ctx.start_cpu_snapshot.valid && end_cpu_snapshot.valid)
           ? end_cpu_snapshot.busy_us - ctx.start_cpu_snapshot.busy_us
           : 0.0;
-  const std::string cpu_energy_domain =
-      utils::RaplMonitor::snapshot_domain(ctx.start_cpu_snapshot,
-                                          end_cpu_snapshot);
+  const std::string cpu_energy_domain = utils::RaplMonitor::snapshot_domain(
+      ctx.start_cpu_snapshot, end_cpu_snapshot);
   call.data.cpu_id = cpu_id;
   call.data.cpu_freq_mhz = cpu_freq_mhz;
   call.data.cpu_cycles =
@@ -540,8 +538,7 @@ void Poirot::stop_profiling() {
   if (end_cpu_snapshot.smt_enabled) {
     high_flags |= 16;
   }
-  if (!utils::RaplMonitor::energy_resolution_ok(
-          combined_dynamic_energy_uj)) {
+  if (!utils::RaplMonitor::energy_resolution_ok(combined_dynamic_energy_uj)) {
     high_flags |= 32;
   }
   if (this->rapl_monitor_.energy_scope() == "package") {
@@ -707,8 +704,8 @@ void Poirot::publish_stats(poirot_msgs::msg::FunctionStats stats) {
   if (this->async_publish_) {
     if (this->rt_safe_publish_) {
       std::unique_lock<std::mutex> lock(this->publish_mutex_, std::try_to_lock);
-      if (!lock.owns_lock() || this->publish_queue_.size() >=
-                                   this->publish_queue_max_) {
+      if (!lock.owns_lock() ||
+          this->publish_queue_.size() >= this->publish_queue_max_) {
         this->dropped_messages_.fetch_add(1);
         return;
       }
