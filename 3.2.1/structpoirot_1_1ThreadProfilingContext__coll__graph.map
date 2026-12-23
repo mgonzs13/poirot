@@ -1,0 +1,12 @@
+<map id="poirot::ThreadProfilingContext" name="poirot::ThreadProfilingContext">
+<area shape="rect" id="Node000001" title="Context structure to hold per&#45;thread profiling data. This structure maintains the starting metrics fo..." alt="" coords="160,306,350,332"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="28,95,106,121"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="59,137,53,159,49,185,51,211,60,234,83,259,111,279,143,293,175,303,173,308,141,298,109,283,79,263,56,237,46,212,44,185,47,158,54,135"/>
+<area shape="rect" id="Node000004" href="$structpoirot_1_1utils_1_1EnergySnapshot.html" title="Point&#45;in&#45;time CPU energy and system busy&#45;time reading." alt="" coords="163,201,347,226"/>
+<area shape="poly" id="edge4_Node000004_Node000002" title=" " alt="" coords="103,126,234,198,232,203,101,131"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="5,5,129,46"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="70,61,70,95,64,95,64,61"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="258,242,258,306,252,306,252,242"/>
+<area shape="rect" id="Node000005" href="$structpoirot_1_1utils_1_1CpuContext.html" title="CPU the calling thread ran on and its effective frequency." alt="" coords="370,201,526,226"/>
+<area shape="poly" id="edge5_Node000001_Node000005" title=" " alt="" coords="433,240,411,264,384,285,355,299,325,308,323,303,353,294,382,280,408,260,429,237"/>
+</map>

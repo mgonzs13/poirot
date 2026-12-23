@@ -1,0 +1,7 @@
+<map id="poirot::utils::EnergySnapshot" name="poirot::utils::EnergySnapshot">
+<area shape="rect" id="Node000001" title="Point&#45;in&#45;time CPU energy and system busy&#45;time reading." alt="" coords="5,192,189,218"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="58,95,136,121"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="100,136,100,191,94,191,94,136"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="35,5,159,46"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="100,61,100,95,94,95,94,61"/>
+</map>

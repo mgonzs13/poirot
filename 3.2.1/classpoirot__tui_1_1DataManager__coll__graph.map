@@ -1,0 +1,27 @@
+<map id="poirot_tui::DataManager" name="poirot_tui::DataManager">
+<area shape="rect" id="Node000001" title="Manages profiling data for the TUI." alt="" coords="1208,136,1365,162"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="907,8,987,34"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="1003,20,1091,31,1139,43,1185,60,1213,77,1239,97,1276,134,1272,138,1235,101,1210,81,1183,65,1137,48,1090,36,1002,25"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="862,129,1032,169"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="1047,146,1207,146,1207,152,1047,152"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="275,151,352,177"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="368,159,399,158,861,148,861,153,399,164,368,165"/>
+<area shape="rect" id="Node000006" href="$structpoirot__tui_1_1FunctionRow.html" title="Represents a row of function profiling data." alt="" coords="516,191,672,217"/>
+<area shape="poly" id="edge6_Node000006_Node000004" title=" " alt="" coords="368,175,399,182,516,196,515,201,399,187,367,180"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="520,40,668,96"/>
+<area shape="poly" id="edge8_Node000007_Node000004" title=" " alt="" coords="357,142,398,125,519,86,521,91,400,130,359,147"/>
+<area shape="rect" id="Node000010" title=" " alt="" coords="696,270,838,295"/>
+<area shape="poly" id="edge12_Node000010_Node000004" title=" " alt="" coords="342,185,369,205,400,222,477,247,556,263,632,273,696,278,696,284,631,279,555,269,475,252,398,227,366,209,339,189"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="12,143,136,184"/>
+<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="152,161,274,161,274,166,152,166"/>
+<area shape="poly" id="edge5_Node000003_Node000006" title=" " alt="" coords="687,199,761,193,837,182,889,167,890,173,838,187,762,198,688,204"/>
+<area shape="rect" id="Node000011" title=" " alt="" coords="879,194,1014,235"/>
+<area shape="poly" id="edge14_Node000011_Node000006" title=" " alt="" coords="642,220,697,235,767,241,837,235,878,228,879,234,838,240,767,246,696,240,641,225"/>
+<area shape="poly" id="edge7_Node000001_Node000007" title=" " alt="" coords="683,68,911,83,1048,98,1185,119,1244,133,1243,138,1183,124,1047,103,911,89,683,74"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="252,25,375,65"/>
+<area shape="poly" id="edge9_Node000007_Node000008" title=" " alt="" coords="391,49,520,59,520,65,390,54"/>
+<area shape="rect" id="Node000009" href="$structpoirot__tui_1_1DataPoint.html" title="Represents a single data point in function history." alt="" coords="5,32,143,58"/>
+<area shape="poly" id="edge10_Node000008_Node000009" title=" " alt="" coords="158,42,251,42,251,48,158,48"/>
+<area shape="poly" id="edge11_Node000001_Node000010" title=" " alt="" coords="853,283,940,280,1031,267,1076,255,1109,241,1183,203,1261,160,1264,165,1185,208,1111,246,1078,260,1033,272,941,285,853,288"/>
+<area shape="poly" id="edge13_Node000001_Node000011" title=" " alt="" coords="1030,201,1183,175,1241,160,1242,165,1185,180,1031,207"/>
+</map>

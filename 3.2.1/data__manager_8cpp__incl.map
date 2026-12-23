@@ -1,0 +1,27 @@
+<map id="poirot_tui/src/data_manager.cpp" name="poirot_tui/src/data_manager.cpp">
+<area shape="rect" id="Node000001" title=" " alt="" coords="152,5,277,46"/>
+<area shape="rect" id="Node000002" title=" " alt="" coords="85,94,159,120"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="193,48,150,86,146,82,190,44"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="184,94,244,120"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="217,46,217,78,212,78,212,46"/>
+<area shape="rect" id="Node000004" href="$data__manager_8hpp.html" title=" " alt="" coords="269,94,453,120"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="252,44,327,84,324,89,250,49"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="5,175,66,201"/>
+<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="282,123,184,142,79,170,75,172,73,166,77,165,183,137,281,118"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="90,175,146,201"/>
+<area shape="poly" id="edge5_Node000004_Node000006" title=" " alt="" coords="313,123,241,143,160,170,158,171,156,166,159,165,239,138,312,118"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="171,175,217,201"/>
+<area shape="poly" id="edge6_Node000004_Node000007" title=" " alt="" coords="334,123,231,170,229,166,332,118"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="242,175,309,201"/>
+<area shape="poly" id="edge7_Node000004_Node000008" title=" " alt="" coords="350,122,301,166,298,163,346,118"/>
+<area shape="rect" id="Node000009" title=" " alt="" coords="333,175,389,201"/>
+<area shape="poly" id="edge8_Node000004_Node000009" title=" " alt="" coords="364,120,364,159,358,159,358,120"/>
+<area shape="rect" id="Node000010" title=" " alt="" coords="413,175,452,201"/>
+<area shape="poly" id="edge9_Node000004_Node000010" title=" " alt="" coords="374,118,414,162,410,165,370,122"/>
+<area shape="rect" id="Node000011" title=" " alt="" coords="477,175,530,201"/>
+<area shape="poly" id="edge10_Node000004_Node000011" title=" " alt="" coords="384,118,470,165,467,170,381,122"/>
+<area shape="rect" id="Node000012" title=" " alt="" coords="555,175,612,201"/>
+<area shape="poly" id="edge11_Node000004_Node000012" title=" " alt="" coords="403,118,543,165,546,166,544,171,541,170,402,123"/>
+<area shape="rect" id="Node000013" title=" " alt="" coords="636,168,806,208"/>
+<area shape="poly" id="edge12_Node000004_Node000013" title=" " alt="" coords="417,118,622,162,621,168,416,123"/>
+</map>
